@@ -17,6 +17,7 @@ const pushText: Record<PushState, string> = {
 
 export default function Settings() {
   const { session, org, orgs, setOrgId, signOut, isAdmin } = useSession();
+  const canEdit = org?.role === "owner" || org?.role === "member";
 
   const [push, setPush] = useState<PushState | null>(null);
   const [pushMsg, setPushMsg] = useState<string | null>(null);
@@ -101,6 +102,7 @@ export default function Settings() {
       )}
 
       {isAdmin && <Link to="/admin" className="btn">🛠 ניהול עסקים (אדמין)</Link>}
+      {canEdit && <Link to="/import" className="btn">📥 ייבוא נהגים, לקוחות ומחירון מאקסל</Link>}
 
       <div className="panel stack">
         <strong>תזכורות לפני נסיעה</strong>

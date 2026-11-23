@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
+import Icon from "../../components/Icon";
+import { toWaPhone, waLink } from "../../lib/whatsapp";
 import { useDriverOrgs } from "../../lib/session";
 import { hhmm, interval } from "../../lib/availability";
 import { addDays, dayLabel, money, today } from "../../lib/format";
-import { collect, loadMyRidesAll, respond, uncollect, type MyRide } from "../../lib/myRides";
+import { collect, flagCustomer, loadMyRidesAll, respond, uncollect, type MyRide } from "../../lib/myRides";
 import { PAYMENT_METHODS } from "../Customers";
 
 export default function MyRides() {
@@ -67,6 +69,19 @@ export default function MyRides() {
       setBusyId(null);
     }
   };
+  const reportCustomer = async (r: MyRide) => {
+    const note = window.prompt(`מה הבעיה עם ${r.customer_name}? (יישמר רק אצל ${r.org_name ?? "המשרד"})`);
+    if (!note?.trim()) return;
+    setBusyId(r.id);
+    try {
+      await flagCustomer(r.id, note.trim());
+      load();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusyId(null);
+    }
+  };
   const undoCollect = async (r: MyRide) => {
     if (!window.confirm("לבטל את רישום הגבייה?")) return;
     setBusyId(r.id);
@@ -117,33 +132,56 @@ export default function MyRides() {
             {list.map((r) => {
               const cancelled = r.status === "cancelled";
               return (
-                <li key={r.id} className={`card ${cancelled ? "tag-cancelled" : r.driver_status === "confirmed" ? "tag-self" : "tag-unassigned"}`}>
-                  <div className="row between">
-                    <strong>{r.ride_time?.slice(0, 5) ?? "--:--"}</strong>
-                    <span className={`badge ${r.driver_status === "confirmed" ? "badge-self" : ""}`}>
-                      {cancelled ? "בוטלה" : r.driver_status === "confirmed" ? "✓ אישרת" : "⏳ ממתין לאישור"}
+                <li key={r.id} className={`ride ${cancelled ? "is-cancelled" : ""}`}>
+                  <div className="ride-top">
+                    <span className="ride-time">{r.ride_time?.slice(0, 5) ?? "--:--"}</span>
+                    <span className={`ride-chip ${cancelled ? "c-cancelled" : r.driver_status === "confirmed" ? "c-self" : "c-unassigned"}`}>
+                      {cancelled ? "בוטלה" : r.driver_status === "confirmed" ? "✓ אישרת" : "ממתין לאישורך"}
                     </span>
                   </div>
                   {multi && r.org_name && <div className="small"><span className="role-badge">{r.org_name}</span></div>}
-                  <div>📍 {r.pickup ?? "?"} ← 🏁 {r.dropoff ?? "?"}</div>
+                  <div className="route">
+                    <div className="route-rail" aria-hidden="true">
+                      <span className="route-dot" />
+                      <span className="route-bar" />
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z" /></svg>
+                    </div>
+                    <div className="route-lines">
+                      <span className="route-line"><strong>{r.pickup ?? "?"}</strong></span>
+                      <span className="route-line"><strong>{r.dropoff ?? "?"}</strong></span>
+                    </div>
+                  </div>
                   {overlapOf(r) && (() => {
                     const o = overlapOf(r)!;
                     const iv = interval(o)!;
                     return <div className="small declined">⚠️ חופף לנסיעה ב-{hhmm(iv.start)}{multi && o.org_name ? ` (${o.org_name})` : ""}: {o.pickup ?? "?"} ← {o.dropoff ?? "?"}</div>;
                   })()}
-                  <div className="small muted">
-                    {r.flight_number ? `✈️ ${r.flight_number} · ` : ""}
-                    {r.passengers ? `👥 ${r.passengers} · ` : ""}
-                    {r.distance_km ? `📏 ${r.distance_km} ק״מ · ` : ""}
-                    {r.driver_cost != null ? `💰 ${money(r.driver_cost)}` : ""}
+                  <div className="ride-meta">
+                    {r.customer_name ? <span><Icon name="user" size={14} />{r.customer_name}</span> : null}
+                    {r.passengers ? <span><Icon name="users" size={14} />{r.passengers}</span> : null}
+                    {r.flight_number ? <span><Icon name="plane" size={14} />{r.flight_number}</span> : null}
+                    {r.distance_km ? <span><Icon name="route" size={14} />{r.distance_km} ק״מ</span> : null}
+                    {r.driver_cost != null ? <span className="ride-price">{money(r.driver_cost)}</span> : null}
                   </div>
-                  {r.customer_name && (
-                    <div className="small">
-                      👤 {r.customer_name}
-                      {r.customer_phone && <> · <a href={`tel:${r.customer_phone}`} dir="ltr">{r.customer_phone}</a></>}
+                  {!cancelled && r.ride_date >= t && (
+                    <div className="drive-actions">
+                      <a className="btn waze" href={`https://waze.com/ul?q=${encodeURIComponent(r.pickup ?? "")}&navigate=yes`}
+                        target="_blank" rel="noreferrer"><Icon name="navigation" size={18} />Waze</a>
+                      {r.customer_phone
+                        ? <a className="btn" href={`tel:${r.customer_phone}`}><Icon name="phone" size={18} />חיוג</a>
+                        : <span className="btn" aria-disabled="true" style={{ opacity: 0.4 }}><Icon name="phone" size={18} />חיוג</span>}
+                      {r.customer_phone && toWaPhone(r.customer_phone)
+                        ? <a className="btn" href={waLink(r.customer_phone, "")} target="_blank" rel="noreferrer"><Icon name="message" size={18} />וואטסאפ</a>
+                        : <span className="btn" aria-disabled="true" style={{ opacity: 0.4 }}><Icon name="message" size={18} />וואטסאפ</span>}
                     </div>
                   )}
+                  {r.customer_warning && (
+                    <div className="warn-box small"><strong>⚠️ לקוח בעייתי</strong><span dir="auto" style={{ whiteSpace: "pre-wrap" }}>{r.customer_warning}</span></div>
+                  )}
                   {r.notes && <div className="small">📝 {r.notes}</div>}
+                  {r.customer_name && (
+                    <button className="btn link small danger-link" onClick={() => reportCustomer(r)}>⚠️ דיווח על בעיה עם הלקוח</button>
+                  )}
                   {!cancelled && r.collect_amount != null && r.collected_amount == null && (
                     <div className="small"><strong>💵 לגבות מהלקוח: {money(r.collect_amount)}</strong></div>
                   )}
@@ -171,11 +209,11 @@ export default function MyRides() {
                     </div>
                   )}
                   {!cancelled && r.driver_token && r.ride_date >= t && (
-                    <div className="row">
+                    <div className="answer-row">
                       {r.driver_status !== "confirmed" && (
-                        <button className="btn primary small" disabled={busyId === r.id} onClick={() => answer(r, "confirm")}>✓ מאשר</button>
+                        <button className="btn ok-solid" disabled={busyId === r.id} onClick={() => answer(r, "confirm")}><Icon name="check" size={20} strokeWidth={2.5} />מאשר</button>
                       )}
-                      <button className="btn small danger-solid" disabled={busyId === r.id} onClick={() => answer(r, "decline")}>✗ לא יכול</button>
+                      <button className="btn danger-solid" disabled={busyId === r.id} onClick={() => answer(r, "decline")}><Icon name="x" size={20} />לא יכול</button>
                     </div>
                   )}
                 </li>

@@ -27,13 +27,17 @@ type Props = {
   /** Called when the recording stops, with its full transcript */
   onEnd?: (text: string) => void;
   label?: string;
+  /** Stop automatically after this many seconds */
+  maxSeconds?: number;
 };
 
-export default function VoiceButton({ onStart, onText, onEnd, label = "🎤 הקלטה" }: Props) {
+export default function VoiceButton({ onStart, onText, onEnd, label = "🎤 הקלטה", maxSeconds }: Props) {
   const [listening, setListening] = useState(false);
   const [unsupported, setUnsupported] = useState(false);
   const recRef = useRef<Recognition | null>(null);
   const textRef = useRef("");
+  const timerRef = useRef<number | null>(null);
+  const [left, setLeft] = useState<number | null>(null);
 
   const toggle = () => {
     if (listening) {
@@ -57,6 +61,8 @@ export default function VoiceButton({ onStart, onText, onEnd, label = "🎤 הק
     };
     rec.onend = () => {
       setListening(false);
+      if (timerRef.current) { window.clearInterval(timerRef.current); timerRef.current = null; }
+      setLeft(null);
       if (textRef.current) onEnd?.(textRef.current);
     };
     rec.onerror = () => setListening(false);
@@ -64,12 +70,21 @@ export default function VoiceButton({ onStart, onText, onEnd, label = "🎤 הק
     onStart?.();
     rec.start();
     setListening(true);
+    if (maxSeconds) {
+      const end = Date.now() + maxSeconds * 1000;
+      setLeft(maxSeconds);
+      timerRef.current = window.setInterval(() => {
+        const s = Math.ceil((end - Date.now()) / 1000);
+        setLeft(Math.max(s, 0));
+        if (s <= 0) rec.stop();
+      }, 500);
+    }
   };
 
   return (
     <>
       <button type="button" className={`btn mic ${listening ? "on" : ""}`} onClick={toggle}>
-        {listening ? "■ עצור" : label}
+        {listening ? `■ עצור${left !== null ? ` (${left})` : ""}` : label}
       </button>
       {unsupported && (
         <p className="small muted">ההקלטה לא נתמכת בדפדפן הזה. אפשר ללחוץ על המיקרופון במקלדת ולהכתיב לתיבה.</p>

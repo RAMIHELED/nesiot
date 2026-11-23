@@ -8,10 +8,16 @@ import { flightLabel } from "../lib/flight";
 import { customerReminderMessage, scheduleMessage, toWaPhone, waLink } from "../lib/whatsapp";
 import { absenceOf, allOff, loadAbsences, type Absence } from "../lib/absences";
 import type { Driver, RideWithNames } from "../types";
+import Icon from "../components/Icon";
 
 type Range = "day" | "week";
 type Filter = "all" | "unassigned" | "assigned" | "unconfirmed";
 type Tag = "cancelled" | "unassigned" | "self" | "contractor";
+
+const DOW = ["א׳", "ב׳", "ג׳", "ד׳", "ה׳", "ו׳", "ש׳"];
+/** Sunday of the week that holds the date (YYYY-MM-DD) */
+const weekStartOf = (d: string) => addDays(d, -new Date(`${d}T12:00:00`).getDay());
+const monthTitle = (d: string) => new Date(`${d}T12:00:00`).toLocaleDateString("he-IL", { month: "long", year: "numeric" });
 
 const tagOf = (r: RideWithNames): Tag =>
   r.status === "cancelled" ? "cancelled" : !r.driver ? "unassigned" : r.driver.is_self ? "self" : "contractor";
@@ -22,22 +28,30 @@ export default function Calendar() {
   const [start, setStart] = useState(today());
   const [range, setRange] = useState<Range>("day");
   const [filter, setFilter] = useState<Filter>("all");
-  const [rides, setRides] = useState<RideWithNames[]>([]);
+  // The whole week is loaded (for the dots in the day strip); the day view shows one day of it
+  const [weekRides, setRides] = useState<RideWithNames[]>([]);
   const [drivers, setDrivers] = useState<Driver[]>([]);
   const [absences, setAbsences] = useState<Absence[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const end = range === "day" ? start : addDays(start, 6);
+  const ws = weekStartOf(start);
+  const we = addDays(ws, 6);
+  const rides = useMemo(() => (range === "day" ? weekRides.filter((r) => r.ride_date === start) : weekRides), [weekRides, range, start]);
+  const t0 = today();
+  const strip = Array.from({ length: 7 }, (_, i) => addDays(ws, i));
+  const hasRides = new Set(weekRides.filter((r) => r.status === "active").map((r) => r.ride_date));
+  const [touchX, setTouchX] = useState<number | null>(null);
+  const swipe = (dx: number) => { if (Math.abs(dx) > 50) setStart(addDays(start, dx > 0 ? 7 : -7)); };
 
   useEffect(() => {
     setLoading(true);
     supabase
       .from("rides")
-      .select("*, customer:customers(name, phone), driver:drivers(name, is_self, phone, car_model, car_plate)")
+      .select("*, customer:customers(name, phone, warning), driver:drivers(name, is_self, phone, car_model, car_plate)")
       .eq("org_id", orgId)
-      .gte("ride_date", start)
-      .lte("ride_date", end)
+      .gte("ride_date", ws)
+      .lte("ride_date", we)
       .order("ride_date")
       .order("ride_time", { nullsFirst: true })
       .then(({ data, error }) => {
@@ -45,8 +59,8 @@ export default function Calendar() {
         setRides((data ?? []) as RideWithNames[]);
         setLoading(false);
       });
-    loadAbsences(orgId, start, end).then(setAbsences);
-  }, [orgId, start, end]);
+    loadAbsences(orgId, ws, we).then(setAbsences);
+  }, [orgId, ws, we]);
 
   useEffect(() => {
     supabase.from("drivers").select("*").eq("org_id", orgId).eq("active", true)
@@ -82,19 +96,35 @@ export default function Calendar() {
 
   return (
     <div className="stack">
-      <div className="row">
-        {canEdit && <Link to="/rides/new" className="btn primary big">+ נסיעה חדשה</Link>}
-        <Link to="/recurring" className="btn">🔁 קבועות</Link>
+      <div className="cal-head">
+        <span className="cal-title">{monthTitle(start)}</span>
+        <div className="cal-nav">
+          <button className="btn" onClick={() => setStart(addDays(start, -step))}>הקודם</button>
+          <button className="btn" onClick={() => setStart(t0)}>היום</button>
+          <button className="btn" onClick={() => setStart(addDays(start, step))}>הבא</button>
+        </div>
+      </div>
+
+      <div className="daystrip" onTouchStart={(e) => setTouchX(e.touches[0].clientX)}
+        onTouchEnd={(e) => { if (touchX !== null) swipe(e.changedTouches[0].clientX - touchX); setTouchX(null); }}>
+        {strip.map((d, i) => (
+          <button key={d} aria-label={dayLabel(d)} aria-pressed={range === "day" && d === start}
+            className={[range === "day" && d === start ? "on" : "", range === "week" ? "inweek" : "",
+              hasRides.has(d) ? "has" : "", d === t0 ? "today" : ""].join(" ")}
+            onClick={() => { setStart(d); setRange("day"); }}>
+            <span className="dow">{DOW[i]}</span>
+            <span className="num">{Number(d.slice(8))}</span>
+            <span className="ddot" />
+          </button>
+        ))}
       </div>
 
       <div className="row between">
-        <button className="btn" onClick={() => setStart(addDays(start, -step))}>→</button>
-        <div className="seg">
+        <div className="seg" style={{ flex: "0 0 auto" }}>
           <button className={range === "day" ? "on" : ""} onClick={() => setRange("day")}>יום</button>
           <button className={range === "week" ? "on" : ""} onClick={() => setRange("week")}>שבוע</button>
-          <button onClick={() => setStart(today())}>היום</button>
         </div>
-        <button className="btn" onClick={() => setStart(addDays(start, step))}>←</button>
+        <Link to="/recurring" className="btn small"><Icon name="repeat" size={16} />קבועות</Link>
       </div>
 
       {range === "day" && <h3 className="day">{dayLabel(start)}</h3>}
@@ -119,13 +149,6 @@ export default function Calendar() {
           </button>
         )}
       </div>
-      <div className="legend small">
-        <span><i className="dot dot-unassigned" />לא שובץ</span>
-        <span><i className="dot dot-self" />אני נוהג</span>
-        <span><i className="dot dot-contractor" />קבלן</span>
-        <span><i className="dot dot-cancelled" />בוטלה</span>
-        <span>✓ אישר · ⏳ ממתין לאישור</span>
-      </div>
 
       {error && <p className="error">{error}</p>}
       {loading && <p className="muted">טוען…</p>}
@@ -138,32 +161,43 @@ export default function Calendar() {
             {list.map((r) => {
               const tag = tagOf(r);
               const profit = r.price != null ? r.price - (r.driver?.is_self ? 0 : r.driver_cost ?? 0) : null;
+              const handed = (r as { handed_to?: string | null }).handed_to;
+              const chip = tag === "cancelled" ? (handed ? `הועברה ל${handed}` : "בוטלה")
+                : tag === "unassigned" ? "לא שובץ"
+                  : tag === "self" ? "אני נוהג"
+                    : `${r.driver_status === "confirmed" ? "✓ " : r.driver_status === "sent" ? "⏳ " : ""}${r.driver!.name}`;
+              const fl = flightLabel(r);
               return (
                 <li key={r.id}>
-                  <Link to={`/rides/${r.id}`} className={`card tag-${tag}`}>
-                    <div className="row between">
-                      <strong>{shortTime(r.ride_time) || "--:--"}{r.recurring_id ? " 🔁" : ""}</strong>
-                      <span className={`badge badge-${tag}`}>
-                        {tag === "cancelled" ? "בוטלה" : tag === "unassigned" ? "⚠️ לא שובץ"
-                          : tag === "self" ? "אני"
-                            : `${r.driver_status === "confirmed" ? "✓ " : r.driver_status === "sent" ? "⏳ " : ""}${r.driver!.name}`}
-                      </span>
+                  <Link to={`/rides/${r.id}`} className={`ride ${tag === "cancelled" ? "is-cancelled" : ""}`}>
+                    <div className="ride-top">
+                      <span className="ride-time">{shortTime(r.ride_time) || "--:--"}</span>
+                      <span className={`ride-chip c-${tag}`}>{chip}</span>
                     </div>
-                    <div>{r.pickup ?? "?"} ← {r.dropoff ?? "?"}</div>
-                    {flightLabel(r) && (
-                      <div className={`small flight-${flightLabel(r)!.tone}`}>{flightLabel(r)!.text}</div>
-                    )}
+                    <div className="route">
+                      <div className="route-rail" aria-hidden="true">
+                        <span className="route-dot" />
+                        <span className="route-bar" />
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z" /></svg>
+                      </div>
+                      <div className="route-lines">
+                        <span className="route-line">{r.pickup ?? "?"}</span>
+                        <span className="route-line">{r.dropoff ?? "?"}</span>
+                      </div>
+                    </div>
+                    {fl && <div className={`small flight-${fl.tone}`}>{fl.text}</div>}
                     {tag === "unassigned" && r.driver_status === "declined" && r.declined_driver_ids?.length > 0 && (
                       <div className="small declined">✗ {r.declined_driver_ids.map(driverName).filter(Boolean).join(", ")} סירב</div>
                     )}
-                    <div className="row between small muted">
-                      <span>
-                        {r.customer?.name ?? "ללא לקוח"}
-                        {r.flight_number ? ` · ${r.flight_number}` : ""}
-                        {r.passengers ? ` · ${r.passengers} נוסעים` : ""}
-                        {r.distance_km ? ` · ${r.distance_km} ק״מ` : ""}
+                    <div className="ride-meta">
+                      <span className={r.customer?.warning ? "ride-warn" : ""}>
+                        <Icon name={r.customer?.warning ? "alert" : "user"} size={14} />{r.customer?.name ?? "ללא לקוח"}
                       </span>
-                      <span>{money(r.price)}{profit != null && tag === "contractor" ? ` (רווח ${money(profit)})` : ""}</span>
+                      {r.passengers ? <span><Icon name="users" size={14} />{r.passengers}</span> : null}
+                      {r.flight_number ? <span><Icon name="plane" size={14} />{r.flight_number}</span> : null}
+                      {r.distance_km ? <span><Icon name="route" size={14} />{r.distance_km} ק״מ</span> : null}
+                      {r.recurring_id ? <span><Icon name="repeat" size={14} />קבועה</span> : null}
+                      <span className="ride-price">{money(r.price)}{profit != null && tag === "contractor" ? <small> · רווח {money(profit)}</small> : null}</span>
                     </div>
                   </Link>
                 </li>
@@ -176,6 +210,10 @@ export default function Calendar() {
       {range === "day" && canEdit && active.some((r) => r.customer_id) && (
         <CustomersDay rides={active} date={start}
           onSent={(ids, at) => setRides((rs) => rs.map((r) => ids.includes(r.id) ? { ...r, customer_reminded_at: at } : r))} />
+      )}
+
+      {canEdit && (
+        <Link to="/rides/new" className="fab" aria-label="נסיעה חדשה"><Icon name="plus" size={28} strokeWidth={2.5} /></Link>
       )}
 
       {range === "day" && drivers.length > 0 && (

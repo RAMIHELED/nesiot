@@ -3,7 +3,6 @@ import { Link } from "react-router-dom";
 import { contactLink } from "../lib/contact";
 import "./landing.css";
 
-const TRIAL_DAYS = 5;
 const PRICE = 250;
 
 const ask = contactLink("היי, ראיתי את האתר של מערכת ניהול הנסיעות ואשמח לנסות.\nשם העסק: \nכמה נהגים בערך: ");
@@ -62,7 +61,7 @@ export default function Landing() {
           <h1>כל הנסיעות, הנהגים והתשלומים, בטלפון אחד.</h1>
           <p className="lp-lead">מערכת פשוטה לסדרנים ולבעלי מוניות והסעות: מכניסים נסיעה בקול, משבצים נהג, והוואטסאפים יוצאים לבד.</p>
           <div className="lp-cta-row">
-            <a className="lp-cta" href={ask} target="_blank" rel="noreferrer">💬 {TRIAL_DAYS} ימי ניסיון בחינם</a>
+            <a className="lp-cta" href={ask} target="_blank" rel="noreferrer">💬 שבוע ניסיון בחינם</a>
             <a className="lp-cta-ghost" href="#video">לצפייה בהדגמה</a>
           </div>
           <p className="lp-note">בלי כרטיס אשראי · בלי התחייבות · פותחים לך תוך יום</p>
@@ -99,7 +98,7 @@ export default function Landing() {
         <ol>
           <li><strong>שולחים הודעה בוואטסאפ</strong><span>עם שם העסק והמייל שלך</span></li>
           <li><strong>פותחים לך חשבון</strong><span>בדרך כלל באותו יום, ומקבלים הסבר קצר</span></li>
-          <li><strong>{TRIAL_DAYS} ימים לנסות בחינם</strong><span>על הנסיעות האמיתיות שלך</span></li>
+          <li><strong>שבוע לנסות בחינם</strong><span>על הנסיעות האמיתיות שלך</span></li>
         </ol>
       </section>
 
@@ -114,7 +113,7 @@ export default function Landing() {
             <li>חובות, דפי חשבון וסוף חודש</li>
             <li>אפליקציה לנהגים, בלי תוספת</li>
           </ul>
-          <a className="lp-cta" href={ask} target="_blank" rel="noreferrer">💬 להתחיל {TRIAL_DAYS} ימי ניסיון</a>
+          <a className="lp-cta" href={ask} target="_blank" rel="noreferrer">💬 להתחיל שבוע ניסיון</a>
         </div>
       </section>
 

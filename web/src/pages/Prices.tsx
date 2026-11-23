@@ -1,3 +1,4 @@
+import { Link } from "react-router-dom";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { supabase } from "../supabase";
 import { useCanEdit, useOrgId } from "../lib/session";
@@ -123,7 +124,10 @@ export default function Prices() {
 
   return (
     <div className="stack">
-      <h2>מחירון</h2>
+      <div className="row between">
+        <h2>מחירון</h2>
+        {canEdit && <Link to="/import" className="btn small">📥 ייבוא מאקסל</Link>}
+      </div>
       <p className="small muted">
         מחיר לכל מסלול: כללי, או מחיר מיוחד ללקוח מסוים. בנסיעה חדשה המערכת מציעה קודם את המחיר האחרון של אותו לקוח במסלול, ואחר כך את המחירון.
       </p>

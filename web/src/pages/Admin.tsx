@@ -5,6 +5,8 @@ import { supabase } from "../supabase";
 import { useSession } from "../lib/session";
 import { normalizeIlMobile } from "../lib/phone";
 import { waLink } from "../lib/whatsapp";
+import AdminAnnouncements from "../components/AdminAnnouncements";
+import AdminStoryReports from "../components/AdminStoryReports";
 
 type Biz = {
   id: string; name: string; created_at: string; plan_status: "trial" | "active" | "paused"; admin_notes: string | null;
@@ -69,7 +71,7 @@ export default function Admin() {
   const { isAdmin, loading, refreshOrgs, setOrgId } = useSession();
   const [list, setList] = useState<Biz[]>([]);
   const [error, setError] = useState<string | null>(null);
-  const [form, setForm] = useState({ name: "", owner_email: "", owner_name: "", owner_phone: "", add_me: true, trial_days: "5", monthly_price: "250" });
+  const [form, setForm] = useState({ name: "", owner_email: "", owner_name: "", owner_phone: "", add_me: true, trial_days: "7", monthly_price: "250" });
   const [busy, setBusy] = useState(false);
   const [created, setCreated] = useState<{ name: string; email: string; owner_name: string; phone: string; org_id: string; existed: boolean } | null>(null);
   const [editId, setEditId] = useState<string | null>(null);
@@ -112,7 +114,7 @@ export default function Admin() {
       name: form.name.trim(), email: form.owner_email.trim().toLowerCase(), owner_name: form.owner_name.trim(),
       phone: form.owner_phone, org_id: data.org_id, existed: data.owner_existed,
     });
-    setForm({ name: "", owner_email: "", owner_name: "", owner_phone: "", add_me: true, trial_days: "5", monthly_price: "250" });
+    setForm({ name: "", owner_email: "", owner_name: "", owner_phone: "", add_me: true, trial_days: "7", monthly_price: "250" });
     load();
     refreshOrgs();
   };
@@ -190,6 +192,9 @@ export default function Admin() {
         <span className="chip">נסיעות ב-30 יום <b>{totals.rides30}</b></span>
       </div>
       {error && <p className="error">{error}</p>}
+
+      <AdminAnnouncements businesses={list.map((b) => ({ id: b.id, name: b.name }))} />
+      <AdminStoryReports />
 
       {/* Businesses that need a payment reminder */}
       {attention.length > 0 && (

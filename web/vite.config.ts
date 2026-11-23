@@ -18,6 +18,8 @@ export default defineConfig({
         lang: "he",
         dir: "rtl",
         start_url: "/",
+        // Android: "Share" from WhatsApp / Gmail → נסיעות opens a new ride with the message
+        share_target: { action: "/share", method: "GET", params: { title: "title", text: "text", url: "url" } },
         display: "standalone",
         background_color: "#ffffff",
         theme_color: "#1f6feb",

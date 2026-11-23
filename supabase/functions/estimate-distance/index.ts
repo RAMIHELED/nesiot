@@ -28,7 +28,8 @@ Deno.serve(async (req) => {
   const authHeader = req.headers.get("Authorization");
   if (!authHeader) return json({ error: "unauthorized" }, 401);
 
-  const { pickup, dropoff, org_id } = await req.json().catch(() => ({}));
+  // with_points: also return the pickup point, rounded to ~1 km (for בורסת נסיעות "near me")
+  const { pickup, dropoff, org_id, with_points } = await req.json().catch(() => ({}));
   if (!pickup?.trim() || !dropoff?.trim() || !org_id) {
     return json({ error: "pickup, dropoff and org_id are required" }, 400);
   }
@@ -51,7 +52,7 @@ Deno.serve(async (req) => {
     .order("created_at", { ascending: false })
     .limit(500);
   const hit = (known ?? []).find((r) => norm(r.pickup ?? "") === norm(pickup) && norm(r.dropoff ?? "") === norm(dropoff));
-  if (hit) {
+  if (hit && !with_points) {
     return json({ distance_km: Number(hit.distance_km), duration_min: hit.duration_min, source: "previous_ride" });
   }
 
@@ -61,7 +62,9 @@ Deno.serve(async (req) => {
     headers: {
       "Content-Type": "application/json",
       "X-Goog-Api-Key": GOOGLE_KEY,
-      "X-Goog-FieldMask": "routes.distanceMeters,routes.duration",
+      "X-Goog-FieldMask": with_points
+        ? "routes.distanceMeters,routes.duration,routes.legs.startLocation"
+        : "routes.distanceMeters,routes.duration",
     },
     body: JSON.stringify({
       origin: { address: cleanAddress(pickup) },
@@ -85,7 +88,10 @@ Deno.serve(async (req) => {
   if (!route?.distanceMeters) return json({ error: "not_found" }, 404);
 
   const seconds = Number(String(route.duration ?? "0s").replace("s", ""));
+  const start = route.legs?.[0]?.startLocation?.latLng;
+  const round2 = (n: unknown) => (typeof n === "number" ? Math.round(n * 100) / 100 : null);
   return json({
+    ...(with_points && start ? { pickup_lat: round2(start.latitude), pickup_lng: round2(start.longitude) } : {}),
     distance_km: Math.round(route.distanceMeters / 100) / 10,
     duration_min: Math.round(seconds / 60),
     source: "google",

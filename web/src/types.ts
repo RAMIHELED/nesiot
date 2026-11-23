@@ -6,6 +6,10 @@ export type Customer = {
   email: string | null;
   kind: "private" | "company";
   notes: string | null;
+  /** לקוח בעייתי: warning inside this business only */
+  warning?: string | null;
+  warning_at?: string | null;
+  warning_by?: string | null;
 };
 
 export type Driver = {
@@ -56,7 +60,7 @@ export type Ride = {
 };
 
 export type RideWithNames = Ride & {
-  customer: { name: string; phone?: string | null } | null;
+  customer: { name: string; phone?: string | null; warning?: string | null } | null;
   driver: { name: string; is_self: boolean; phone?: string | null; car_model?: string | null; car_plate?: string | null } | null;
   customer_reminded_at?: string | null;
 };
@@ -65,6 +69,8 @@ export type ParsedRide = {
   customer_id: string | null;
   customer_name: string | null;
   customer_phone: string | null;
+  /** Similar existing customers when the match was not certain */
+  customer_candidates?: { id: string; name: string; phone: string | null }[];
   ride_date: string | null;
   ride_time: string | null;
   pickup: string | null;

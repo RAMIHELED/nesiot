@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { supabase } from "../supabase";
 import { useCanEdit, useSession } from "../lib/session";
+import CustomerWarning from "../components/CustomerWarning";
 import { money, today } from "../lib/format";
 import { waLink, toWaPhone } from "../lib/whatsapp";
 import { allocate, monthText, openDebtText, type StmtPayment, type StmtRide } from "../lib/statement";
@@ -21,7 +22,7 @@ export default function CustomerCard() {
   const { id } = useParams();
   const navigate = useNavigate();
   const canEdit = useCanEdit();
-  const { org } = useSession();
+  const { org, session } = useSession();
   const t = today();
 
   const [customer, setCustomer] = useState<Customer | null>(null);
@@ -151,6 +152,7 @@ export default function CustomerCard() {
             )}
             {customer.email && <span className="small" dir="ltr">{customer.email}</span>}
             {customer.notes && <span className="small muted">{customer.notes}</span>}
+            <CustomerWarning customer={customer} canEdit={canEdit} userName={session?.user.email?.split("@")[0] ?? null} onChange={setCustomer} />
             <div className="small muted">
               {activePast.length} נסיעות שבוצעו
               {activePast[0] ? ` · אחרונה ${shortDate(activePast[0].ride_date)}` : ""}

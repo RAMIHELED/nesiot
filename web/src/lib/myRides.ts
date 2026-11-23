@@ -25,6 +25,8 @@ export type MyRide = {
   collected_amount?: number | null;
   collected_method?: string | null;
   collected_settled?: boolean | null;
+  /** לקוח בעייתי (written by the business or another driver) */
+  customer_warning?: string | null;
 };
 
 const num = (v: unknown) => (v == null ? null : Number(v));
@@ -32,6 +34,12 @@ const num = (v: unknown) => (v == null ? null : Number(v));
 /** Driver recorded what he collected from the customer */
 export async function collect(rideId: string, amount: number, method: string) {
   const { error } = await supabase.rpc("driver_collect", { p_ride: rideId, p_amount: amount, p_method: method });
+  if (error) throw error;
+}
+
+/** Driver reports a problem with the customer of his ride (stays inside that business) */
+export async function flagCustomer(rideId: string, note: string) {
+  const { error } = await supabase.rpc("driver_flag_customer", { p_ride: rideId, p_note: note });
   if (error) throw error;
 }
 

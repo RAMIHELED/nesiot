@@ -1,3 +1,4 @@
+import { Link } from "react-router-dom";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
 import { supabase } from "../supabase";
@@ -152,7 +153,10 @@ export default function Customers() {
 
   return (
     <div className="stack">
-      <h2>לקוחות</h2>
+      <div className="row between">
+        <h2>לקוחות</h2>
+        {canEdit && <Link to="/import" className="btn small">📥 ייבוא מאקסל</Link>}
+      </div>
 
       {balances.size > 0 && (
         <div className="debt-summary">
@@ -193,7 +197,7 @@ export default function Customers() {
           return (
             <li key={c.id} className={`card clickable ${old ? "debt-old" : ""}`} onClick={() => navigate(`/customers/${c.id}`)}>
               <div className="row between">
-                <strong>{c.name}</strong>
+                <strong>{c.warning ? "⚠️ " : ""}{c.name}</strong>
                 {b && b.balance > 0
                   ? <span className={`badge ${old ? "badge-debt-old" : "badge-debt"}`}>חוב {money(b.balance)}</span>
                   : b && b.balance < 0

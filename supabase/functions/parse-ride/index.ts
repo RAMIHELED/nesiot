@@ -1,5 +1,6 @@
 // Parses free text (pasted WhatsApp / email / voice transcript) into ride fields.
 // Runs with the caller's JWT, so RLS limits it to the caller's own organization.
+import { decideCustomer, type Cust } from "../_shared/customerMatch.ts";
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import { corsHeaders, json } from "../_shared/cors.ts";
 
@@ -102,6 +103,7 @@ Deno.serve(async (req) => {
     "Prices: when two amounts are given (e.g. 'מחיר 250, לנהג 180' or '250 ללקוח ו-180 לקבלן'), the customer price is price and the driver/subcontractor amount is driver_cost. Hebrew number words count (מאתיים וחמישים = 250).",
     "Known drivers (id | name | self):",
     ...(drivers ?? []).map((d) => `${d.id} | ${d.name} | ${d.is_self ? "self (the owner, 'אני')" : ""}`),
+    "Customer: set customer_id only when the message names that exact customer (same full name or phone). A shared surname alone (e.g. 'משפחת כהן' vs 'יוסי כהן') is NOT a match: leave customer_id null and put the name as written in customer_name.",
     "Known customers (id | name | phone):",
     ...(customers ?? []).map((c) => `${c.id} | ${c.name} | ${c.phone ?? ""}`),
     "Known places:",
@@ -135,10 +137,12 @@ Deno.serve(async (req) => {
   if (!toolUse) return json({ error: "no result" }, 502);
 
   const ride = toolUse.input as Record<string, unknown>;
-  // Drop a customer_id that is not in this org's list
-  if (ride.customer_id && !(customers ?? []).some((c) => c.id === ride.customer_id)) {
-    ride.customer_id = null;
-  }
+  // The AI's customer is only a guess: keep it only when the phone or the full name really match.
+  // Otherwise offer up to 3 similar customers for the user to confirm ("משפחת כהן" ≠ "יוסי כוהן").
+  const decided = decideCustomer((customers ?? []) as Cust[], (ride.customer_id as string) ?? null,
+    (ride.customer_name as string) ?? null, (ride.customer_phone as string) ?? null);
+  ride.customer_id = decided.customer_id;
+  ride.customer_candidates = decided.customer_candidates;
   if (ride.driver_id && !(drivers ?? []).some((d) => d.id === ride.driver_id)) {
     ride.driver_id = null;
   }

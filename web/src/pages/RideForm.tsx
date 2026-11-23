@@ -7,6 +7,7 @@ import { flightLabel } from "../lib/flight";
 import { customerDriverMessage, rideMessage, waLink } from "../lib/whatsapp";
 import { driverAvailability, hhmm, interval, type Availability, type TimedRide } from "../lib/availability";
 import VoiceButton from "../components/VoiceButton";
+import ExchangePanel from "../components/ExchangePanel";
 import CustomerPicker from "../components/CustomerPicker";
 import { PAYMENT_METHODS } from "./Customers";
 import { absenceOf, allOff, loadAbsences, rangeLabel, type Absence } from "../lib/absences";
@@ -65,8 +66,11 @@ export default function RideForm() {
   const { org } = useSession();
   const navigate = useNavigate();
   // /rides/new?customer=<id> (from the customer card) pre-selects the customer
-  const [params] = useSearchParams();
+  const [params, setParams] = useSearchParams();
   const presetCustomer = params.get("customer") ?? "";
+  // /rides/new?text=... : a message shared from WhatsApp / mail (see ShareTarget)
+  const [sharedText] = useState(() => (isNew ? params.get("text") ?? "" : ""));
+  const sharedDone = useRef(false);
 
   const [form, setForm] = useState<Form>(emptyForm);
   const [source, setSource] = useState("");
@@ -80,6 +84,8 @@ export default function RideForm() {
   const [dayAbsences, setDayAbsences] = useState<Absence[]>([]);
   const [parsing, setParsing] = useState(false);
   const [missing, setMissing] = useState<string[]>([]);
+  // Similar customers the parser was not sure about: the user picks one or keeps the new name
+  const [maybe, setMaybe] = useState<{ id: string; name: string; phone: string | null }[]>([]);
   const [hint, setHint] = useState<string | null>(null);
   const [priceListMsg, setPriceListMsg] = useState<string | null>(null);
   // Text that was in the box when the current recording started; new speech is appended to it
@@ -330,7 +336,46 @@ export default function RideForm() {
       notes: p.notes ?? f.notes,
     }));
     setMissing(p.missing ?? []);
+    setMaybe(p.customer_id ? [] : (p.customer_candidates ?? []));
     setSaved(false);
+  };
+
+  // Shared message: put it in the box and fill the form once; the user checks and saves
+  useEffect(() => {
+    if (!sharedText || sharedDone.current) return;
+    sharedDone.current = true;
+    setSource(sharedText);
+    parse(sharedText);
+    const next = new URLSearchParams(params);
+    next.delete("text");
+    setParams(next, { replace: true }); // a refresh will not parse again
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sharedText]);
+
+  // Delete a future ride (instead of marking it cancelled). Not for fixed rides:
+  // the nightly job would create the same date again.
+  const [deleting, setDeleting] = useState(false);
+  const confirm_ = (m: string) => window.confirm(m);
+  const canDelete = !isNew && canEdit && form.ride_date >= today();
+  const deleteRide = async () => {
+    if (recurringId) {
+      alert("זו נסיעה קבועה: אם תימחק היא תיווצר שוב אוטומטית. סמנו \"הנסיעה בוטלה\", או ערכו את הנסיעה הקבועה.");
+      return;
+    }
+    if (ridePayment) {
+      alert("רשום תשלום על הנסיעה הזו. קודם בטלו את התשלום, ואז אפשר למחוק.");
+      return;
+    }
+    const told = driver && !driver.is_self && confirm && confirm.driver_id === driver.id &&
+      (confirm.driver_status === "sent" || confirm.driver_status === "confirmed");
+    const msg = "למחוק את הנסיעה לגמרי? אי אפשר לשחזר אותה." +
+      (told ? `\n\n${driver!.name} כבר קיבל את הנסיעה. זכרו לעדכן אותו.` : "");
+    if (!confirm_(msg)) return;
+    setDeleting(true);
+    const { error } = await supabase.from("rides").delete().eq("id", id!);
+    setDeleting(false);
+    if (error) { setError(error.message); return; }
+    if (window.history.length > 1) navigate(-1); else navigate("/", { replace: true });
   };
 
   const save = async (e: FormEvent) => {
@@ -470,6 +515,9 @@ export default function RideForm() {
       )}
 
       <fieldset disabled={!canEdit} className="plain stack">
+      {sharedText && (
+        <div className="alert">📩 הודעה ששותפה לאפליקציה. בדקו שהפרטים נכונים, תקנו מה שצריך ושמרו.</div>
+      )}
       {canEdit && (<div className="panel stack">
         <label>
           הדביקו הודעה מוואטסאפ / מייל, או הקליטו
@@ -509,6 +557,29 @@ export default function RideForm() {
           onNewName={(n) => set("new_customer_name", n)}
         />
       </div>
+      {(() => {
+        const w = customers.find((c) => c.id === form.customer_id)?.warning;
+        return w ? (
+          <div className="warn-box">
+            <strong>⚠️ לקוח בעייתי</strong>
+            <span dir="auto">{w}</span>
+            <Link to={`/customers/${form.customer_id}`} className="small">לכרטיס הלקוח</Link>
+          </div>
+        ) : null;
+      })()}
+      {!form.customer_id && maybe.length > 0 && (
+        <div className="alert stack small">
+          <span>❓ "{form.new_customer_name || "הלקוח"}" דומה ללקוח קיים. זה אחד מהם?</span>
+          <div className="row">
+            {maybe.map((c) => (
+              <button key={c.id} type="button" className="btn small" onClick={() => { set("customer_id", c.id); setMaybe([]); }}>
+                {c.name}{c.phone && <> · <bdi dir="ltr" style={{ whiteSpace: "nowrap" }}>{c.phone}</bdi></>}
+              </button>
+            ))}
+            <button type="button" className="btn link small" onClick={() => setMaybe([])}>לא, לקוח חדש</button>
+          </div>
+        </div>
+      )}
       {!form.customer_id && form.new_customer_name.trim() && (
         <input placeholder="טלפון של הלקוח החדש" dir="ltr" inputMode="tel" value={form.new_customer_phone}
           onChange={(e) => set("new_customer_phone", e.target.value)} />
@@ -683,6 +754,17 @@ export default function RideForm() {
             {!customer.phone && <span className="muted">אין ללקוח טלפון: וואטסאפ ייפתח לבחירת איש קשר</span>}
           </div>
         </div>
+      )}
+
+      {!isNew && canEdit && saved && id && (
+        <ExchangePanel rideId={id} rideDate={form.ride_date} active={form.status === "active"}
+          recurring={!!recurringId} pickup={form.pickup} dropoff={form.dropoff} />
+      )}
+
+      {canDelete && (
+        <button type="button" className="btn link small danger-link" disabled={deleting} onClick={deleteRide}>
+          {deleting ? "מוחק…" : "🗑 מחיקת הנסיעה"}
+        </button>
       )}
 
       {error && <p className="error">{error}</p>}

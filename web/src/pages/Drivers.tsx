@@ -183,7 +183,10 @@ export default function Drivers() {
     <div className="stack">
       <div className="row between">
         <h2>נהגים וקבלני משנה</h2>
-        <Link to="/vacations" className="btn">🏖 חופשות</Link>
+        <div className="row">
+          {canEdit && <Link to="/import" className="btn small">📥 מאקסל</Link>}
+          <Link to="/vacations" className="btn">🏖 חופשות</Link>
+        </div>
       </div>
       {allDrivers.length > 0 && (
         <div className="alert small">

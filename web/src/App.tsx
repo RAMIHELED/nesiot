@@ -8,6 +8,11 @@ import RideForm from "./pages/RideForm";
 import Customers from "./pages/Customers";
 import CustomerCard from "./pages/CustomerCard";
 import Admin from "./pages/Admin";
+import Import from "./pages/Import";
+import ShareTarget from "./pages/ShareTarget";
+import Exchange from "./pages/Exchange";
+import Stories from "./pages/Stories";
+import More from "./pages/More";
 import Drivers from "./pages/Drivers";
 import MonthEnd from "./pages/MonthEnd";
 import Prices from "./pages/Prices";
@@ -17,6 +22,7 @@ import DriverResponse from "./pages/DriverResponse";
 import VacationsPage from "./pages/VacationsPage";
 import DriverLayout from "./components/DriverLayout";
 import AccountClosed from "./components/AccountClosed";
+import AnnouncementPopup from "./components/AnnouncementPopup";
 import MyRides from "./pages/driver/MyRides";
 import MyPay from "./pages/driver/MyPay";
 import MyVacations from "./pages/driver/MyVacations";
@@ -47,24 +53,31 @@ export default function App() {
   }
 
   // Trial ended or business paused: the database hides the data, explain instead of showing empty screens
-  if (!org.is_open && !isAdmin) return <AccountClosed />;
+  if (!org.is_open && !isAdmin) return <><AccountClosed /><AnnouncementPopup /></>;
 
   // Drivers get their own small app: only their rides, payments and vacations
   if (org.role === "driver") {
     return (
+      <>
+      <AnnouncementPopup />
       <Routes>
         <Route element={<DriverLayout />}>
           <Route path="/" element={<MyRides />} />
           <Route path="/pay" element={<MyPay />} />
           <Route path="/vacations" element={<MyVacations />} />
+          <Route path="/stories" element={<Stories />} />
           <Route path="/settings" element={<Settings />} />
+          <Route path="/more" element={<More />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Route>
       </Routes>
+      </>
     );
   }
 
   return (
+    <>
+    <AnnouncementPopup />
     <Routes>
       <Route element={<Layout />}>
         <Route path="/" element={<Calendar />} />
@@ -78,9 +91,15 @@ export default function App() {
         <Route path="/recurring" element={<Recurring />} />
         <Route path="/month" element={<MonthEnd />} />
         <Route path="/settings" element={<Settings />} />
+        <Route path="/more" element={<More />} />
         <Route path="/admin" element={<Admin />} />
+        <Route path="/import" element={<Import />} />
+        <Route path="/share" element={<ShareTarget />} />
+        <Route path="/exchange" element={<Exchange />} />
+        <Route path="/stories" element={<Stories />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>
     </Routes>
+    </>
   );
 }
