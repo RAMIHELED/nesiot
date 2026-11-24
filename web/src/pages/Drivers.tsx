@@ -1,3 +1,4 @@
+import { ReportVia } from "./Customers";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import VoiceButton from "../components/VoiceButton";
@@ -8,7 +9,11 @@ import { useCanEdit, useOrgId, useSession } from "../lib/session";
 import { normalizeIlMobile } from "../lib/phone";
 import type { Driver } from "../types";
 
-type Draft = { name: string; phone: string; is_self: boolean; notes: string; seats: number; car_model: string; car_plate: string };
+type Draft = {
+  name: string; phone: string; is_self: boolean; notes: string; seats: number; car_model: string; car_plate: string;
+  email: string; report_via: "whatsapp" | "email";
+  cost_type: "fixed" | "percent"; cost_value: string;
+};
 
 const SEAT_OPTIONS = [2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 14, 16, 20];
 
@@ -20,12 +25,19 @@ const toDraft = (d?: Driver): Draft => ({
   seats: d?.seats ?? 5,
   car_model: d?.car_model ?? "",
   car_plate: d?.car_plate ?? "",
+  email: d?.email ?? "",
+  report_via: d?.report_via ?? "whatsapp",
+  cost_type: d?.cost_percent != null ? "percent" : "fixed",
+  cost_value: d?.cost_percent != null ? String(d.cost_percent) : d?.default_cost != null ? String(d.default_cost) : "",
 });
 
 // Returns the row to save, or an error message
 const toRow = (d: Draft) => {
   const phone = normalizeIlMobile(d.phone);
   if (!phone) return { row: null, error: "מספר הטלפון לא תקין. צריך מספר נייד ישראלי, לדוגמה 050-1234567." };
+  const cost = d.cost_value.trim() ? Number(d.cost_value) : null;
+  if (cost != null && (!(cost >= 0) || (d.cost_type === "percent" && (cost <= 0 || cost > 100))))
+    return { row: null, error: d.cost_type === "percent" ? "האחוז לנהג צריך להיות בין 1 ל-100" : "המחיר לנהג לא תקין" };
   return {
     error: null,
     row: {
@@ -36,6 +48,10 @@ const toRow = (d: Draft) => {
       seats: d.seats,
       car_model: d.car_model.trim() || null,
       car_plate: d.car_plate.trim() || null,
+      email: d.email.trim() || null,
+      report_via: d.report_via === "email" && d.email.trim() ? "email" : "whatsapp",
+      default_cost: d.is_self || d.cost_type !== "fixed" ? null : cost,
+      cost_percent: d.is_self || d.cost_type !== "percent" ? null : cost,
     },
   };
 };
@@ -316,6 +332,27 @@ function DriverFields({ d, set, canBeSelf }: { d: Draft; set: (d: Draft) => void
         <input placeholder="לדוגמה: 12-345-67" dir="ltr" value={d.car_plate} onChange={(e) => set({ ...d, car_plate: e.target.value })} />
       </label>
       <input placeholder="הערות" value={d.notes} onChange={(e) => set({ ...d, notes: e.target.value })} />
+      {!d.is_self && (
+        <>
+          <div className="row">
+            <label>
+              מחיר לנהג (לא חובה)
+              <select value={d.cost_type} onChange={(e) => set({ ...d, cost_type: e.target.value as Draft["cost_type"] })}>
+                <option value="fixed">סכום קבוע לנסיעה ₪</option>
+                <option value="percent">אחוז ממחיר הנסיעה %</option>
+              </select>
+            </label>
+            <label>
+              {d.cost_type === "percent" ? "אחוז" : "סכום"}
+              <input inputMode="decimal" placeholder={d.cost_type === "percent" ? "לדוגמה 80" : "₪"} value={d.cost_value}
+                onChange={(e) => set({ ...d, cost_value: e.target.value })} />
+            </label>
+          </div>
+          <span className="small muted">נכנס אוטומטית לעלות הקבלן כשבוחרים את הנהג בנסיעה. אפשר לשנות בכל נסיעה.</span>
+          <input placeholder="מייל (לדוח החודשי, לא חובה)" dir="ltr" type="email" value={d.email} onChange={(e) => set({ ...d, email: e.target.value })} />
+          <ReportVia value={d.report_via} email={d.email} onChange={(v) => set({ ...d, report_via: v })} />
+        </>
+      )}
       {(canBeSelf || d.is_self) && (
         <label className="row check">
           <input type="checkbox" checked={d.is_self} onChange={(e) => set({ ...d, is_self: e.target.checked })} />

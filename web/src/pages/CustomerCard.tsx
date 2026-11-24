@@ -31,6 +31,13 @@ export default function CustomerCard() {
   const [rides, setRides] = useState<RideRow[]>([]);
   const [payments, setPayments] = useState<StmtPayment[]>([]);
   const [editing, setEditing] = useState(false);
+  const [prices, setPrices] = useState<{ pickup: string; dropoff: string; price: number | null; driver_cost: number | null }[]>([]);
+  const [showAllPrices, setShowAllPrices] = useState(false);
+  useEffect(() => {
+    if (!id) return;
+    supabase.from("price_list").select("pickup, dropoff, price, driver_cost").eq("customer_id", id).order("pickup")
+      .then(({ data }) => setPrices((data ?? []) as typeof prices));
+  }, [id]);
   const [draft, setDraft] = useState<Draft>(toDraft());
   const [error, setError] = useState<string | null>(null);
   const [tab, setTab] = useState<"history" | "upcoming">("history");
@@ -143,15 +150,42 @@ export default function CustomerCard() {
               <h2 style={{ margin: 0 }}>{customer.name}</h2>
               <span className="badge">{customer.kind === "company" ? "חברה" : "פרטי"}</span>
             </div>
-            {customer.phone && (
-              <div className="row">
-                <span dir="ltr">{customer.phone}</span>
-                <a className="btn small" href={`tel:${customer.phone}`}>📞 חיוג</a>
-                {wa && <a className="btn small" href={`https://wa.me/${wa}`} target="_blank" rel="noreferrer">💬 וואטסאפ</a>}
-              </div>
-            )}
-            {customer.email && <span className="small" dir="ltr">{customer.email}</span>}
-            {customer.notes && <span className="small muted">{customer.notes}</span>}
+            <dl className="details">
+              <dt>טלפון</dt>
+              <dd>
+                {customer.phone ? (
+                  <span className="row" style={{ gap: 6 }}>
+                    <bdi dir="ltr">{customer.phone}</bdi>
+                    <a className="btn small" href={`tel:${customer.phone}`}>📞 חיוג</a>
+                    {wa && <a className="btn small" href={`https://wa.me/${wa}`} target="_blank" rel="noreferrer">💬 וואטסאפ</a>}
+                  </span>
+                ) : <span className="muted">—</span>}
+              </dd>
+              <dt>מייל</dt>
+              <dd>{customer.email ? <a dir="ltr" href={`mailto:${customer.email}`}>{customer.email}</a> : <span className="muted">—</span>}</dd>
+              <dt>דוח חודשי</dt>
+              <dd>{customer.report_via === "email" ? "📧 במייל" : "💬 בוואטסאפ"}</dd>
+              <dt>מחיר קבוע</dt>
+              <dd>
+                {customer.default_price != null || customer.default_driver_cost != null
+                  ? <>{money(customer.default_price ?? null)}{customer.default_driver_cost != null ? ` · עלות קבלן ${money(customer.default_driver_cost)}` : ""}</>
+                  : <span className="muted">—</span>}
+              </dd>
+              <dt>מחירון</dt>
+              <dd>
+                {prices.length === 0 ? <span className="muted">אין מסלולים קבועים</span> : (
+                  <span className="stack" style={{ gap: 2 }}>
+                    {prices.slice(0, showAllPrices ? undefined : 4).map((pr, i) => (
+                      <span key={i}>{pr.pickup} ← {pr.dropoff}: <strong>{money(pr.price)}</strong>{pr.driver_cost != null ? <span className="muted"> · קבלן {money(pr.driver_cost)}</span> : null}</span>
+                    ))}
+                    {prices.length > 4 && !showAllPrices && <button type="button" className="linkish small" onClick={() => setShowAllPrices(true)}>עוד {prices.length - 4}…</button>}
+                  </span>
+                )}
+                {canEdit && <> <Link className="small" to="/prices">עריכת מחירון</Link></>}
+              </dd>
+              <dt>הערות</dt>
+              <dd style={{ whiteSpace: "pre-wrap" }}>{customer.notes || <span className="muted">—</span>}</dd>
+            </dl>
             <CustomerWarning customer={customer} canEdit={canEdit} userName={session?.user.email?.split("@")[0] ?? null} onChange={setCustomer} />
             <div className="small muted">
               {activePast.length} נסיעות שבוצעו

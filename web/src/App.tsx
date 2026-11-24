@@ -13,6 +13,7 @@ import ShareTarget from "./pages/ShareTarget";
 import Exchange from "./pages/Exchange";
 import Stories from "./pages/Stories";
 import More from "./pages/More";
+import TakeRide from "./pages/TakeRide";
 import Drivers from "./pages/Drivers";
 import MonthEnd from "./pages/MonthEnd";
 import Prices from "./pages/Prices";
@@ -31,11 +32,12 @@ export default function App() {
   const { session, loading, org, signOut, isAdmin } = useSession();
   const location = useLocation();
 
-  // Public page for drivers (no login): /d/<token>
-  if (location.pathname.startsWith("/d/")) {
+  // Public pages for drivers (no login): /d/<token> (my ride), /take/<token> (free ride, first takes it)
+  if (location.pathname.startsWith("/d/") || location.pathname.startsWith("/take/")) {
     return (
       <Routes>
         <Route path="/d/:token" element={<DriverResponse />} />
+        <Route path="/take/:token" element={<TakeRide />} />
       </Routes>
     );
   }

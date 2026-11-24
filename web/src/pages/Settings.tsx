@@ -4,6 +4,7 @@ import { supabase } from "../supabase";
 import { useSession } from "../lib/session";
 import UsersPanel from "../components/UsersPanel";
 import { ROLE_LABELS } from "../lib/session";
+import VatSettings from "../components/VatSettings";
 import { disablePush, enablePush, getPushState, sendTestPush, type PushState } from "../lib/push";
 
 const pushText: Record<PushState, string> = {
@@ -101,6 +102,7 @@ export default function Settings() {
         </label>
       )}
 
+      {org && org.role !== "driver" && <VatSettings orgId={org.id} canEdit={org.role === "owner" || org.role === "member"} />}
       {isAdmin && <Link to="/admin" className="btn">🛠 ניהול עסקים (אדמין)</Link>}
       {canEdit && <Link to="/import" className="btn">📥 ייבוא נהגים, לקוחות ומחירון מאקסל</Link>}
 

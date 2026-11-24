@@ -18,6 +18,7 @@ const rideTool = {
         description: "id of a known customer from the list if the message clearly refers to them, else null",
       },
       customer_name: { type: ["string", "null"], description: "customer name as written, if any" },
+      passenger_name: { type: ["string", "null"], description: "the traveller's name when the message names a passenger different from the ordering customer (e.g. a company ordering for an employee: 'לנוסע משה לוי'), else null" },
       customer_phone: { type: ["string", "null"] },
       ride_date: { type: ["string", "null"], description: "YYYY-MM-DD; resolve words like מחר / יום שני relative to today" },
       ride_time: { type: ["string", "null"], description: "HH:MM 24h pickup time" },
@@ -103,7 +104,7 @@ Deno.serve(async (req) => {
     "Prices: when two amounts are given (e.g. 'מחיר 250, לנהג 180' or '250 ללקוח ו-180 לקבלן'), the customer price is price and the driver/subcontractor amount is driver_cost. Hebrew number words count (מאתיים וחמישים = 250).",
     "Known drivers (id | name | self):",
     ...(drivers ?? []).map((d) => `${d.id} | ${d.name} | ${d.is_self ? "self (the owner, 'אני')" : ""}`),
-    "Customer: set customer_id only when the message names that exact customer (same full name or phone). A shared surname alone (e.g. 'משפחת כהן' vs 'יוסי כהן') is NOT a match: leave customer_id null and put the name as written in customer_name.",
+    "Customer: set customer_id only when the message contains that customer's phone number. Otherwise leave customer_id null and put the name as written in customer_name (the app will suggest similar customers).",
     "Known customers (id | name | phone):",
     ...(customers ?? []).map((c) => `${c.id} | ${c.name} | ${c.phone ?? ""}`),
     "Known places:",
@@ -137,8 +138,7 @@ Deno.serve(async (req) => {
   if (!toolUse) return json({ error: "no result" }, 502);
 
   const ride = toolUse.input as Record<string, unknown>;
-  // The AI's customer is only a guess: keep it only when the phone or the full name really match.
-  // Otherwise offer up to 3 similar customers for the user to confirm ("משפחת כהן" ≠ "יוסי כוהן").
+  // A customer is chosen automatically only by phone. By name: up to 3 suggestions the user confirms.
   const decided = decideCustomer((customers ?? []) as Cust[], (ride.customer_id as string) ?? null,
     (ride.customer_name as string) ?? null, (ride.customer_phone as string) ?? null);
   ride.customer_id = decided.customer_id;

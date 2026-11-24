@@ -6,7 +6,10 @@ import { useCanEdit, useOrgId } from "../lib/session";
 import { money, today } from "../lib/format";
 import type { Customer } from "../types";
 
-export type Draft = { name: string; phone: string; email: string; kind: "private" | "company"; notes: string };
+export type Draft = {
+  name: string; phone: string; email: string; kind: "private" | "company"; notes: string;
+  report_via: "whatsapp" | "email"; default_price: string; default_driver_cost: string;
+};
 
 export type Balance = {
   customer_id: string;
@@ -48,6 +51,9 @@ export const toDraft = (c?: Customer): Draft => ({
   email: c?.email ?? "",
   kind: c?.kind ?? "private",
   notes: c?.notes ?? "",
+  report_via: c?.report_via ?? "whatsapp",
+  default_price: c?.default_price != null ? String(c.default_price) : "",
+  default_driver_cost: c?.default_driver_cost != null ? String(c.default_driver_cost) : "",
 });
 
 export const toRow = (d: Draft) => ({
@@ -56,7 +62,12 @@ export const toRow = (d: Draft) => ({
   email: d.email.trim() || null,
   kind: d.kind,
   notes: d.notes.trim() || null,
+  report_via: d.report_via === "email" && d.email.trim() ? "email" : "whatsapp",
+  default_price: numOrNull(d.default_price),
+  default_driver_cost: numOrNull(d.default_driver_cost),
 });
+
+const numOrNull = (v: string) => (v.trim() && Number(v) >= 0 ? Number(v) : null);
 
 const daysSince = (iso: string | null) => {
   if (!iso) return null;
@@ -346,6 +357,32 @@ export function CustomerFields({ d, set }: { d: Draft; set: (d: Draft) => void }
         <option value="company">חברה</option>
       </select>
       <input placeholder="הערות" value={d.notes} onChange={(e) => set({ ...d, notes: e.target.value })} />
+      <div className="row">
+        <label>
+          מחיר קבוע (לא חובה)
+          <input inputMode="decimal" placeholder="₪" value={d.default_price} onChange={(e) => set({ ...d, default_price: e.target.value })} />
+        </label>
+        <label>
+          עלות קבלן קבועה
+          <input inputMode="decimal" placeholder="₪" value={d.default_driver_cost} onChange={(e) => set({ ...d, default_driver_cost: e.target.value })} />
+        </label>
+      </div>
+      <span className="small muted">נכנס אוטומטית לנסיעה חדשה של הלקוח, אם אין מחיר במחירון למסלול. אפשר לשנות בכל נסיעה.</span>
+      <ReportVia value={d.report_via} email={d.email} onChange={(v) => set({ ...d, report_via: v })} />
     </>
+  );
+}
+
+/** How the monthly report is sent to this customer / driver */
+export function ReportVia({ value, email, onChange }: { value: "whatsapp" | "email"; email: string; onChange: (v: "whatsapp" | "email") => void }) {
+  return (
+    <label>
+      דוח חודשי נשלח ב
+      <select value={value} onChange={(e) => onChange(e.target.value as "whatsapp" | "email")}>
+        <option value="whatsapp">וואטסאפ</option>
+        <option value="email">מייל</option>
+      </select>
+      {value === "email" && !email.trim() && <span className="small error">צריך למלא כתובת מייל</span>}
+    </label>
   );
 }

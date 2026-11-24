@@ -2,12 +2,13 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { supabase } from "../supabase";
 import { useCanEdit, useOrgId, useSession } from "../lib/session";
-import { money, today } from "../lib/format";
+import { dayLabel, money, today } from "../lib/format";
 import { flightLabel } from "../lib/flight";
 import { customerDriverMessage, rideMessage, waLink } from "../lib/whatsapp";
 import { driverAvailability, hhmm, interval, type Availability, type TimedRide } from "../lib/availability";
 import VoiceButton from "../components/VoiceButton";
 import ExchangePanel from "../components/ExchangePanel";
+import BroadcastPanel from "../components/BroadcastPanel";
 import CustomerPicker from "../components/CustomerPicker";
 import { PAYMENT_METHODS } from "./Customers";
 import { absenceOf, allOff, loadAbsences, rangeLabel, type Absence } from "../lib/absences";
@@ -29,8 +30,16 @@ type Form = {
   price: string;
   driver_cost: string;
   notes: string;
+  passenger_name: string;
   status: "active" | "cancelled";
   driver_collects: boolean;
+};
+
+const PRICE_SOURCE: Record<string, string> = {
+  last_ride: "מחיר אחרון ללקוח במסלול",
+  price_list_customer: "ממחירון הלקוח",
+  customer_default: "המחיר הקבוע של הלקוח",
+  price_list_general: "מהמחירון",
 };
 
 const emptyForm = (): Form => ({
@@ -49,6 +58,7 @@ const emptyForm = (): Form => ({
   price: "",
   driver_cost: "",
   notes: "",
+  passenger_name: "",
   status: "active",
   driver_collects: false,
 });
@@ -74,6 +84,9 @@ export default function RideForm() {
 
   const [form, setForm] = useState<Form>(emptyForm);
   const [source, setSource] = useState("");
+  // Existing ride without an original message: the box shows its details as one line of text
+  const [needSummary, setNeedSummary] = useState(false);
+  const summaryRef = useRef<string | null>(null);
   const [customers, setCustomers] = useState<Customer[]>([]);
   // customer → last ride date, so the picker shows recent customers first
   const [recentCustomers, setRecentCustomers] = useState<Map<string, string>>(new Map());
@@ -156,11 +169,13 @@ export default function RideForm() {
         price: r.price?.toString() ?? "",
         driver_cost: r.driver_cost?.toString() ?? "",
         notes: r.notes ?? "",
+        passenger_name: (r as { passenger_name?: string | null }).passenger_name ?? "",
         status: r.status,
         driver_collects: !!(r as Ride & { driver_collects?: boolean }).driver_collects,
       });
       setFlight(r);
       setSource(r.source_text ?? "");
+      setNeedSummary(!r.source_text);
       setRecurringId(r.recurring_id ?? null);
       supabase.from("customer_payments").select("id, method, amount, collected_by, settled_at").eq("ride_id", r.id).maybeSingle()
         .then(({ data }) => setRidePayment(data ? { ...data, amount: Number(data.amount) } : null));
@@ -183,9 +198,39 @@ export default function RideForm() {
     loadAbsences(orgId, form.ride_date, form.ride_date).then(setDayAbsences);
   }, [orgId, form.ride_date]);
 
-  // Price memory: suggest price + subcontractor cost for customer & route
+  // Price memory: suggest price + subcontractor cost for customer & route.
+  // A value we filled in ourselves is replaced when the customer or route changes; a typed one is kept.
+  const autoPrice = useRef<{ price: string; driver_cost: string } | null>(null);
+
+  // The chosen driver's usual pay (fixed or % of the price). When set, it wins over the route's driver cost.
+  const chosenDriver = drivers.find((d) => d.id === form.driver_id);
+  const driverRule = chosenDriver && !chosenDriver.is_self && (chosenDriver.default_cost != null || chosenDriver.cost_percent != null)
+    ? chosenDriver : null;
+  const driverRuleRef = useRef(driverRule);
+  driverRuleRef.current = driverRule;
+  const autoDriverCost = useRef<string | null>(null);
   useEffect(() => {
-    if (!form.pickup.trim() || !form.dropoff.trim()) {
+    if (!driverRule) {
+      // Switched to a driver without a usual price: undo the amount we put in for the previous one
+      const was = autoDriverCost.current;
+      if (was) setForm((f) => (f.driver_cost === was ? { ...f, driver_cost: autoPrice.current?.driver_cost ?? "" } : f));
+      autoDriverCost.current = null;
+      return;
+    }
+    const price = Number(form.price);
+    const val = driverRule.default_cost != null ? String(driverRule.default_cost)
+      : form.price.trim() && price > 0 ? String(Math.round(price * driverRule.cost_percent! / 100)) : "";
+    if (!val) return;
+    setForm((f) => {
+      const cur = f.driver_cost;
+      const mayReplace = !cur || cur === autoDriverCost.current || cur === autoPrice.current?.driver_cost;
+      return mayReplace && cur !== val ? { ...f, driver_cost: val } : f;
+    });
+    autoDriverCost.current = val;
+  }, [form.driver_id, form.price, driverRule?.default_cost, driverRule?.cost_percent]);
+  useEffect(() => {
+    const hasRoute = form.pickup.trim() && form.dropoff.trim();
+    if (!hasRoute && !form.customer_id) {
       setHint(null);
       return;
     }
@@ -197,17 +242,18 @@ export default function RideForm() {
         p_dropoff: form.dropoff,
       });
       const s = (data as { price: number | null; driver_cost: number | null; source: string }[] | null)?.[0];
-      if (!s) {
-        setHint(null);
-        return;
-      }
-      const label = s.source === "last_ride" ? "מחיר אחרון ללקוח במסלול" : "מהמחירון";
-      setHint(`${label}: ${money(s.price)} · עלות קבלן ${money(s.driver_cost)}`);
-      setForm((f) => ({
-        ...f,
-        price: f.price || (s.price?.toString() ?? ""),
-        driver_cost: f.driver_cost || (s.driver_cost?.toString() ?? ""),
-      }));
+      const prev = autoPrice.current;
+      const next = { price: s?.price?.toString() ?? "", driver_cost: s?.driver_cost?.toString() ?? "" };
+      setHint(s ? `${PRICE_SOURCE[s.source] ?? "מהמחירון"}: ${money(s.price)} · עלות קבלן ${money(s.driver_cost)}` : null);
+      setForm((f) => {
+        const take = (cur: string, was: string | undefined, val: string) =>
+          !cur || (was !== undefined && cur === was) ? val : cur;
+        return {
+          ...f, price: take(f.price, prev?.price, next.price),
+          driver_cost: driverRuleRef.current ? f.driver_cost : take(f.driver_cost, prev?.driver_cost, next.driver_cost),
+        };
+      });
+      autoPrice.current = s ? next : prev && { price: "", driver_cost: "" };
     }, 500);
     return () => clearTimeout(t);
   }, [orgId, form.customer_id, form.pickup, form.dropoff]);
@@ -334,6 +380,7 @@ export default function RideForm() {
       driver_cost: p.driver_cost?.toString() ?? f.driver_cost,
       driver_id: p.driver_id ?? f.driver_id,
       notes: p.notes ?? f.notes,
+      passenger_name: p.passenger_name ?? f.passenger_name,
     }));
     setMissing(p.missing ?? []);
     setMaybe(p.customer_id ? [] : (p.customer_candidates ?? []));
@@ -378,6 +425,25 @@ export default function RideForm() {
     if (window.history.length > 1) navigate(-1); else navigate("/", { replace: true });
   };
 
+  useEffect(() => {
+    if (!needSummary || isNew || !form.ride_date) return;
+    if (form.customer_id && customers.length === 0) return; // wait for the customer's name
+    const cust = customers.find((c) => c.id === form.customer_id)?.name;
+    const parts = [
+      cust && `לקוח: ${cust}`,
+      `${dayLabel(form.ride_date)}${form.ride_time ? ` ${form.ride_time.slice(0, 5)}` : ""}`,
+      form.pickup && `מ${form.pickup}`,
+      form.dropoff && `ל${form.dropoff}`,
+      form.flight_number && `טיסה ${form.flight_number}`,
+      form.passengers && `${form.passengers} נוסעים`,
+      form.notes && `הערות: ${form.notes}`,
+    ].filter(Boolean) as string[];
+    const text = parts.join(" · ");
+    summaryRef.current = text;
+    setSource(text);
+    setNeedSummary(false);
+  }, [needSummary, isNew, form, customers]);
+
   const save = async (e: FormEvent) => {
     e.preventDefault();
     setSaving(true);
@@ -412,11 +478,19 @@ export default function RideForm() {
       distance_km: numOrNull(form.distance_km),
       duration_min: numOrNull(form.duration_min),
       notes: strOrNull(form.notes),
+      passenger_name: strOrNull(form.passenger_name),
       status: form.status,
-      source_text: strOrNull(source),
+      // The generated summary is not a real message: do not store it
+      source_text: source === summaryRef.current ? null : strOrNull(source),
       driver_collects: form.driver_collects,
     };
 
+    // Only when the screen still thinks the ride is unassigned (not when you removed the driver yourself)
+    if (!isNew && !row.driver_id && !confirm?.driver_id) {
+      const { data: cur } = await supabase.from("rides").select("driver_id, offer_taken_at").eq("id", id).single();
+      const c = cur as { driver_id: string | null; offer_taken_at?: string | null } | null;
+      if (c?.driver_id && c.offer_taken_at) row.driver_id = c.driver_id; // taken from "שליחה לכל הנהגים" meanwhile
+    }
     const CONFIRM_COLS = "id, driver_id, driver_status, driver_token, driver_sent_at, driver_responded_at, declined_driver_ids";
     const res = isNew
       ? await supabase.from("rides").insert(row).select(CONFIRM_COLS).single()
@@ -520,9 +594,14 @@ export default function RideForm() {
       )}
       {canEdit && (<div className="panel stack">
         <label>
-          הדביקו הודעה מוואטסאפ / מייל, או הקליטו
-          <textarea rows={4} value={source} onChange={(e) => setSource(e.target.value)}
-            placeholder="לדוגמה: מחר ב-5 בבוקר איסוף מרחוב הרצל 12 רמת גן לנתב״ג, טיסה LY315, 3 נוסעים" />
+          {isNew ? "הודעה על הנסיעה" : "פרטי הנסיעה"}
+          <textarea rows={isNew ? 4 : 3} value={source} onChange={(e) => setSource(e.target.value)}
+            placeholder="הדביקו כאן הודעה, או לחצו הקלטה" />
+          <span className="small muted">
+            {isNew
+              ? "אפשר להדביק הודעה מוואטסאפ או ממייל, או להקליט, ואז \"מלא אוטומטית\". למשל: מחר ב-5 בבוקר מהרצל 12 רמת גן לנתב״ג, טיסה LY315, 3 נוסעים"
+              : "כדי לשנות: הוסיפו בהקלטה או בכתיבה מה השתנה (למשל \"השעה 18:00\"), ואז \"מלא אוטומטית\". אפשר גם לתקן ישר בשדות למטה."}
+          </span>
         </label>
         <div className="row">
           <VoiceButton
@@ -589,6 +668,7 @@ export default function RideForm() {
         <label>תאריך<input type="date" required value={form.ride_date} onChange={(e) => set("ride_date", e.target.value)} /></label>
         <label>שעה<input type="time" value={form.ride_time} onChange={(e) => set("ride_time", e.target.value)} /></label>
       </div>
+      <label>שם הנוסע (אם לא הלקוח עצמו)<input value={form.passenger_name} onChange={(e) => set("passenger_name", e.target.value)} placeholder="למשל: מר לוי" /></label>
       <label>איסוף<input value={form.pickup} onChange={(e) => set("pickup", e.target.value)} /></label>
       <label>יעד<input value={form.dropoff} onChange={(e) => set("dropoff", e.target.value)} /></label>
       <div className="row">
@@ -618,12 +698,30 @@ export default function RideForm() {
             </option>
           ))}
         </select>
+        {driverRule && (
+          <span className="small muted">
+            מחיר לנהג: {driverRule.default_cost != null ? money(driverRule.default_cost) : `${driverRule.cost_percent}% ממחיר הנסיעה`} (נכנס לעלות הקבלן, אפשר לשנות)
+          </span>
+        )}
       </label>
       {form.ride_time && drivers.length > 0 && (
         <p className="small muted">
           {freeCount} מתוך {drivers.length} נהגים פנויים בשעה {form.ride_time.slice(0, 5)}
           {form.duration_min ? "" : " (בלי מרחק משוער מניחים נסיעה של שעה)"}
         </p>
+      )}
+      {!isNew && saved && id && !form.driver_id && form.status === "active" && canEdit && form.ride_date >= today() && (
+        <BroadcastPanel rideId={id} ride={{
+          ride_date: form.ride_date, ride_time: strOrNull(form.ride_time), pickup: strOrNull(form.pickup), dropoff: strOrNull(form.dropoff),
+          passengers: numOrNull(form.passengers), flight_number: strOrNull(form.flight_number), driver_cost: numOrNull(form.driver_cost),
+        }}
+          onTaken={async (driverId) => {
+            // A driver took it: show him (and keep a later save from removing him)
+            setForm((f) => ({ ...f, driver_id: driverId }));
+            const { data } = await supabase.from("rides")
+              .select("driver_id, driver_status, driver_token, driver_sent_at, driver_responded_at, declined_driver_ids").eq("id", id).single();
+            if (data) setConfirm(data as unknown as Confirm);
+          }} />
       )}
       {!form.driver_id && confirm?.driver_status === "declined" && declinedNames.length > 0 && (
         <div className="alert">✗ {declinedNames.join(", ")} לא יכול/ים לקחת את הנסיעה. בחרו נהג אחר.</div>

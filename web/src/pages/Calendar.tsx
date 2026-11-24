@@ -163,7 +163,7 @@ export default function Calendar() {
               const profit = r.price != null ? r.price - (r.driver?.is_self ? 0 : r.driver_cost ?? 0) : null;
               const handed = (r as { handed_to?: string | null }).handed_to;
               const chip = tag === "cancelled" ? (handed ? `הועברה ל${handed}` : "בוטלה")
-                : tag === "unassigned" ? "לא שובץ"
+                : tag === "unassigned" ? ((r as { offer_sent_at?: string | null }).offer_sent_at ? "📣 נשלח לכל הנהגים" : "לא שובץ")
                   : tag === "self" ? "אני נוהג"
                     : `${r.driver_status === "confirmed" ? "✓ " : r.driver_status === "sent" ? "⏳ " : ""}${r.driver!.name}`;
               const fl = flightLabel(r);

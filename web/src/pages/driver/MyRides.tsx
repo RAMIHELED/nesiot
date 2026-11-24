@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import Icon from "../../components/Icon";
 import { toWaPhone, waLink } from "../../lib/whatsapp";
+import { takeOffer, type OpenOffer } from "../../lib/broadcast";
+import { supabase } from "../../supabase";
 import { useDriverOrgs } from "../../lib/session";
 import { hhmm, interval } from "../../lib/availability";
 import { addDays, dayLabel, money, today } from "../../lib/format";
@@ -18,8 +20,29 @@ export default function MyRides() {
   const [collectAmount, setCollectAmount] = useState("");
   const [collectMethod, setCollectMethod] = useState("cash");
 
+  // "שליחה לכל הנהגים": free rides of my businesses, first to take gets it
+  const [offers, setOffers] = useState<OpenOffer[]>([]);
+  const [offerMsg, setOfferMsg] = useState<string | null>(null);
+  const loadOffers = () =>
+    supabase.rpc("my_open_offers").then(({ data, error }) => { if (!error) setOffers((data ?? []) as OpenOffer[]); });
+  const take = async (o: OpenOffer) => {
+    setBusyId(o.offer_token); setOfferMsg(null);
+    try {
+      const res = await takeOffer(o.offer_token, null);
+      setOfferMsg(res.state === "mine" ? "✓ הנסיעה שלך! היא מופיעה עכשיו ברשימה למטה."
+        : res.state === "taken" ? `מישהו היה מהיר יותר: הנסיעה נלקחה${res.taken_by ? ` ע״י ${res.taken_by}` : ""}.`
+          : "הנסיעה כבר לא זמינה.");
+      load(); loadOffers();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   const load = () => {
     setLoading(true);
+    loadOffers();
     // Past 14 days too: rides where money still has to be recorded
     loadMyRidesAll(addDays(today(), -14), addDays(today(), 30))
       .then((r) => { setRides(r); setError(null); })
@@ -30,6 +53,13 @@ export default function MyRides() {
   useEffect(() => {
     load();
   }, [driverOrgs.length]);
+  // New free rides may come in while the screen is open
+  useEffect(() => {
+    const t = window.setInterval(() => { if (document.visibilityState === "visible") loadOffers(); }, 30_000);
+    const onVis = () => { if (document.visibilityState === "visible") loadOffers(); };
+    document.addEventListener("visibilitychange", onVis);
+    return () => { window.clearInterval(t); document.removeEventListener("visibilitychange", onVis); };
+  }, []);
 
   const answer = async (r: MyRide, action: "confirm" | "decline") => {
     if (!r.driver_token) return;
@@ -118,6 +148,41 @@ export default function MyRides() {
   return (
     <div className="stack">
       <h2>הנסיעות שלי</h2>
+      {offerMsg && <div className="alert">{offerMsg}</div>}
+      {offers.length > 0 && (
+        <section className="stack">
+          <strong className="offer-title">📣 נסיעות פנויות – הראשון שלוחץ לוקח</strong>
+          {offers.map((o) => (
+            <div key={o.offer_token} className="ride offer-card">
+              <div className="ride-top">
+                <span className="ride-time">{o.ride_time?.slice(0, 5) ?? "--:--"}</span>
+                <span className="ride-chip c-unassigned">{dayLabel(o.ride_date)}</span>
+              </div>
+              {multi && <div className="small"><span className="role-badge">{o.org_name}</span></div>}
+              <div className="route">
+                <div className="route-rail" aria-hidden="true">
+                  <span className="route-dot" /><span className="route-bar" />
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z" /></svg>
+                </div>
+                <div className="route-lines">
+                  <span className="route-line"><strong>{o.pickup ?? "?"}</strong></span>
+                  <span className="route-line"><strong>{o.dropoff ?? "?"}</strong></span>
+                </div>
+              </div>
+              <div className="ride-meta">
+                {o.passengers ? <span><Icon name="users" size={14} />{o.passengers}</span> : null}
+                {o.flight_number ? <span><Icon name="plane" size={14} />{o.flight_number}</span> : null}
+                {o.distance_km ? <span><Icon name="route" size={14} />{o.distance_km} ק״מ</span> : null}
+                {o.driver_cost != null ? <span className="ride-price">{money(o.driver_cost)}</span> : null}
+              </div>
+              {o.notes && <div className="small">📝 {o.notes}</div>}
+              <button className="btn ok-solid big" disabled={busyId === o.offer_token} onClick={() => take(o)}>
+                ✋ אני לוקח
+              </button>
+            </div>
+          ))}
+        </section>
+      )}
       {waiting > 0 && <div className="alert">⏳ {waiting} נסיעות מחכות לאישור שלך</div>}
       {toCollect > 0 && <div className="alert">💵 {toCollect} נסיעות שבהן צריך לרשום כמה גבית מהלקוח</div>}
       {overlaps > 0 && <div className="alert">⚠️ יש לך נסיעות חופפות בזמן. בדוק את הנסיעות המסומנות ואם צריך לחץ "לא יכול".</div>}

@@ -10,6 +10,9 @@ export type Customer = {
   warning?: string | null;
   warning_at?: string | null;
   warning_by?: string | null;
+  report_via?: "whatsapp" | "email";
+  default_price?: number | null;
+  default_driver_cost?: number | null;
 };
 
 export type Driver = {
@@ -23,6 +26,11 @@ export type Driver = {
   seats: number;
   car_model: string | null;
   car_plate?: string | null;
+  email?: string | null;
+  report_via?: "whatsapp" | "email";
+  /** usual pay per ride (₪), or a percentage of the ride price */
+  default_cost?: number | null;
+  cost_percent?: number | null;
 };
 
 export type Ride = {
@@ -42,6 +50,8 @@ export type Ride = {
   billed_at: string | null;
   driver_paid_at: string | null;
   notes: string | null;
+  /** The traveller, when not the ordering customer (company customers) */
+  passenger_name?: string | null;
   source_text: string | null;
   distance_km: number | null;
   duration_min: number | null;
@@ -60,7 +70,7 @@ export type Ride = {
 };
 
 export type RideWithNames = Ride & {
-  customer: { name: string; phone?: string | null; warning?: string | null } | null;
+  customer: { name: string; phone?: string | null; warning?: string | null; kind?: string | null } | null;
   driver: { name: string; is_self: boolean; phone?: string | null; car_model?: string | null; car_plate?: string | null } | null;
   customer_reminded_at?: string | null;
 };
@@ -81,5 +91,6 @@ export type ParsedRide = {
   driver_cost: number | null;
   driver_id: string | null;
   notes: string | null;
+  passenger_name?: string | null;
   missing: string[];
 };

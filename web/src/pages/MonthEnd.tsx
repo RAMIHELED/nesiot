@@ -4,6 +4,8 @@ import { useCanEdit, useOrgId, useSession } from "../lib/session";
 import { driverStatementMessage, toWaPhone, waLink } from "../lib/whatsapp";
 import { money, monthRange, shortTime, today } from "../lib/format";
 import type { RideWithNames } from "../types";
+import { customerReport, deliverFile, driverReport, monthTitle, sendByEmail, sendByWhatsApp, type VatMode } from "../lib/monthReports";
+import type { Customer, Driver } from "../types";
 
 type Tab = "customers" | "drivers" | "profit";
 
@@ -26,7 +28,7 @@ export default function MonthEnd() {
     setLoading(true);
     return supabase
       .from("rides")
-      .select("*, customer:customers(name), driver:drivers(name, is_self, phone)")
+      .select("*, customer:customers(name, kind), driver:drivers(name, is_self, phone)")
       .eq("org_id", orgId)
       .eq("status", "active")
       .gte("ride_date", from)
@@ -48,6 +50,84 @@ export default function MonthEnd() {
   useEffect(() => {
     load();
   }, [orgId, month]);
+
+  // VAT setting for the customer reports (migration 0026; defaults until it runs)
+  const [vat, setVat] = useState<{ mode: VatMode; rate: number }>({ mode: "excluded", rate: 18 });
+  useEffect(() => {
+    supabase.from("organizations").select("vat_mode, vat_rate").eq("id", orgId).single().then(({ data, error }) => {
+      if (!error && data) setVat({ mode: (data as { vat_mode: VatMode }).vat_mode, rate: Number((data as { vat_rate: number }).vat_rate) });
+    });
+  }, [orgId]);
+  // Contact details + how each one gets the report
+  const [people, setPeople] = useState<{ c: Map<string, Customer>; d: Map<string, Driver> }>({ c: new Map(), d: new Map() });
+  useEffect(() => {
+    Promise.all([
+      supabase.from("customers").select("*").eq("org_id", orgId),
+      supabase.from("drivers").select("*").eq("org_id", orgId),
+    ]).then(([c, d]) => setPeople({
+      c: new Map(((c.data ?? []) as Customer[]).map((x) => [x.id, x])),
+      d: new Map(((d.data ?? []) as Driver[]).map((x) => [x.id, x])),
+    }));
+  }, [orgId]);
+
+  const [busy, setBusy] = useState<string | null>(null);
+  const [sentMsg, setSentMsg] = useState<Record<string, string>>({});
+  type Target = { kind: "customer" | "driver"; id: string; name: string; rides: RideWithNames[]; held?: number };
+  const makeReport = (t: Target) => t.kind === "customer"
+    ? customerReport({ business: org?.name ?? "", customer: t.name, month, rides: t.rides, vatMode: vat.mode, vatRate: vat.rate })
+    : driverReport({ business: org?.name ?? "", driver: t.name, month, rides: t.rides, held: t.held });
+  const contact = (t: Target) => (t.kind === "customer" ? people.c.get(t.id) : people.d.get(t.id)) as
+    { phone: string | null; email?: string | null; report_via?: "whatsapp" | "email" } | undefined;
+  const viaEmail = (t: Target) => contact(t)?.report_via === "email" && !!contact(t)?.email?.trim();
+  const subjectOf = (t: Target) => `${t.kind === "customer" ? "דוח נסיעות" : "ריכוז נסיעות"} ${monthTitle(month)}`;
+
+  /** mode: the recipient's own setting, or just download */
+  const sendReport = async (t: Target, mode: "auto" | "download" = "auto") => {
+    const key = `${t.kind}-${t.id}`;
+    setBusy(key);
+    try {
+      const { blob, fileName } = await makeReport(t);
+      const subject = subjectOf(t);
+      let msg = "";
+      if (mode === "download") { await deliverFile(blob, fileName, subject); }
+      else if (viaEmail(t)) {
+        const r = await sendByEmail({ orgId, kind: t.kind, id: t.id, email: contact(t)!.email!, blob, fileName, subject });
+        msg = r.ok ? `✓ נשלח במייל ל-${r.to}` : "fallback" in r ? "שליחה מהשרת עוד לא הוגדרה: הקובץ ירד ונפתח מייל" : `⚠️ ${r.error}`;
+      } else {
+        const how = await sendByWhatsApp(blob, fileName, subject, contact(t)?.phone ?? null, `שלום ${t.name}, מצורף ${subject} מ${org?.name ?? ""}.`);
+        msg = how === "downloaded" ? "הקובץ ירד ונפתח וואטסאפ: גררו את הקובץ לצ'אט" : how === "shared" ? "✓ שותף" : "";
+      }
+      if (msg) setSentMsg((m) => ({ ...m, [key]: msg }));
+      return msg;
+    } catch (e) {
+      alert(`לא הצלחתי להכין את הדוח: ${(e as Error).message}`);
+      return "";
+    } finally { setBusy(null); }
+  };
+
+  const sendAllByEmail = async (targets: Target[]) => {
+    const list = targets.filter(viaEmail);
+    if (!list.length || !confirm(`לשלוח ${list.length} דוחות במייל?\n${list.map((t) => `${t.name} – ${contact(t)!.email}`).join("\n")}`)) return;
+    let ok = 0;
+    for (const t of list) if ((await sendReport(t)).startsWith("✓")) ok++;
+    alert(`נשלחו ${ok} מתוך ${list.length} דוחות במייל`);
+  };
+
+  const reportButtons = (t: Target) => {
+    const key = `${t.kind}-${t.id}`;
+    const email = viaEmail(t);
+    return (
+      <div className="stack" style={{ gap: 4 }}>
+        <div className="row">
+          <button className="btn small" disabled={busy === key} onClick={() => sendReport(t)}>
+            {busy === key ? "מכין…" : email ? "📧 שליחת דוח חודשי במייל" : "💬 שליחת דוח חודשי בוואטסאפ"}
+          </button>
+          <button className="btn small" disabled={busy === key} onClick={() => sendReport(t, "download")}>⬇ הורדה</button>
+        </div>
+        {sentMsg[key] && <span className="small">{sentMsg[key]}</span>}
+      </div>
+    );
+  };
 
   const byCustomer = useMemo(() => group(rides, (r) => r.customer_id ?? "none", (r) => r.customer?.name ?? "ללא לקוח"), [rides]);
   const byDriver = useMemo(
@@ -94,7 +174,7 @@ export default function MonthEnd() {
       <h2>סוף חודש</h2>
       <div className="row between">
         <input type="month" value={month} onChange={(e) => setMonth(e.target.value)} />
-        <button className="btn" onClick={exportCsv} disabled={!rides.length}>ייצוא לאקסל</button>
+        <button className="btn" onClick={exportCsv} disabled={!rides.length}>ייצוא כל החודש (לשימוש פנימי)</button>
       </div>
 
       <div className="seg">
@@ -105,6 +185,12 @@ export default function MonthEnd() {
 
       {loading && <p className="muted">טוען…</p>}
 
+      {tab === "customers" && canEdit && byCustomer.some((g) => g.key !== "none" && viaEmail({ kind: "customer", id: g.key, name: g.name, rides: g.rides })) && (
+        <button className="btn" disabled={!!busy} onClick={() => sendAllByEmail(byCustomer.filter((g) => g.key !== "none")
+          .map((g) => ({ kind: "customer" as const, id: g.key, name: g.name, rides: g.rides })))}>
+          📧 שליחת כל הדוחות ללקוחות שבחרו מייל
+        </button>
+      )}
       {tab === "customers" && byCustomer.map((g) => {
         const open = g.rides.filter((r) => !r.billed_at);
         return (
@@ -117,11 +203,20 @@ export default function MonthEnd() {
               <span className="muted">{g.rides.length} נסיעות · {open.length} לא חויבו ({money(sum(open, (r) => r.price))})</span>
               {open.length > 0 && canEdit && <button className="btn small" onClick={() => markBilled(open.map((r) => r.id))}>סמן כחויב</button>}
             </div>
+            {g.key !== "none" && canEdit && reportButtons({ kind: "customer", id: g.key, name: g.name, rides: g.rides })}
           </div>
         );
       })}
 
       {tab === "drivers" && byDriver.length === 0 && !loading && <p className="muted">אין נסיעות של קבלנים בחודש הזה.</p>}
+      {tab === "drivers" && canEdit && byDriver.some((g) => viaEmail({ kind: "driver", id: g.key, name: g.name, rides: g.rides })) && (
+        <button className="btn" disabled={!!busy} onClick={() => sendAllByEmail(byDriver.map((g) => ({
+          kind: "driver" as const, id: g.key, name: g.name, rides: g.rides,
+          held: collected.filter((p) => p.collected_by === g.key && !p.settled_at).reduce((s, p) => s + p.amount, 0),
+        })))}>
+          📧 שליחת כל הדוחות לנהגים שבחרו מייל
+        </button>
+      )}
       {tab === "drivers" && byDriver.map((g) => {
         const open = g.rides.filter((r) => !r.driver_paid_at);
         const t = today();
@@ -176,11 +271,12 @@ export default function MonthEnd() {
                 ))}
               </div>
             )}
+            {canEdit && reportButtons({ kind: "driver", id: g.key, name: g.name, rides: g.rides, held: heldSum })}
             {canEdit && done.length > 0 && (
               <div className="row">
                 <a className="btn small" target="_blank" rel="noreferrer"
                   href={waLink(phone, driverStatementMessage(g.name, org?.name ?? "", month, done, partial, heldSum))}>
-                  💬 שליחת ריכוז לנהג
+                  💬 הודעת ריכוז (טקסט)
                 </a>
                 {!toWaPhone(phone) && <span className="small muted">אין טלפון: וואטסאפ ייפתח לבחירת איש קשר</span>}
                 {missing > 0 && <span className="small debt-text">⚠️ ב-{missing} נסיעות חסר סכום לנהג</span>}

@@ -140,6 +140,46 @@ async function runDigests() {
 }
 
 // Flight status for airport rides of yesterday-tomorrow; notify the business on delay / cancel / landing
+// "שליחה לכל הנהגים": push new offers to the drivers' devices, and tell the dispatcher who took one
+async function runOffers() {
+  const { data: rows, error } = await admin.rpc("due_offer_pushes");
+  if (error) throw error;
+  const byRide = new Map<string, { r: Record<string, unknown>; targets: Target[] }>();
+  for (const x of rows ?? []) {
+    const e = byRide.get(x.ride_id) ?? { r: x, targets: [] };
+    e.targets.push({ id: x.sub_id, endpoint: x.endpoint, p256dh: x.p256dh, auth: x.auth });
+    byRide.set(x.ride_id, e);
+  }
+  let sent = 0;
+  for (const [rideId, { r, targets }] of byRide) {
+    const when = `${String(r.ride_date).slice(8, 10)}/${String(r.ride_date).slice(5, 7)} ${hhmm(r.ride_time as string | null)}`;
+    sent += await push(targets, {
+      title: "📣 נסיעה פנויה – מי לוקח?",
+      body: `${when} · ${r.pickup ?? "?"} ← ${r.dropoff ?? "?"}${r.driver_cost != null ? ` · ${r.driver_cost} ₪` : ""}`,
+      url: "/",
+      tag: `offer-${rideId}`,
+    });
+    await admin.from("rides").update({ offer_pushed_at: new Date().toISOString() }).eq("id", rideId);
+  }
+  // Offers with no driver devices at all: mark as pushed too
+  await admin.from("rides").update({ offer_pushed_at: new Date().toISOString() })
+    .not("offer_sent_at", "is", null).is("offer_pushed_at", null).is("driver_id", null);
+
+  const { data: taken } = await admin.rpc("due_offer_taken");
+  let told = 0;
+  for (const r of taken ?? []) {
+    const { data: t } = await admin.rpc("org_push_targets", { p_org: r.org_id });
+    told += await push((t ?? []) as Target[], {
+      title: `✋ ${r.driver_name} לקח את הנסיעה`,
+      body: `${hhmm(r.ride_time)} · ${r.pickup ?? "?"} ← ${r.dropoff ?? "?"}`,
+      url: `/rides/${r.ride_id}`,
+      tag: `offer-taken-${r.ride_id}`,
+    });
+    await admin.from("rides").update({ offer_notified_at: new Date().toISOString() }).eq("id", r.ride_id);
+  }
+  return { offers: byRide.size, sent, taken: taken?.length ?? 0, told };
+}
+
 async function runFlights() {
   const { data: rides, error } = await admin.rpc("due_flight_checks");
   if (error) throw error;
@@ -207,7 +247,8 @@ Deno.serve(async (req) => {
       // Before migration 0018 the function is missing: skip quietly
       const flights = await runFlights().catch((err) => ({ error: (err as Error).message }));
       const adminAlerts = await runAdminAlerts().catch((err) => ({ error: (err as Error).message }));
-      return json({ ok: true, reminders, digests, unconfirmed, flights, adminAlerts });
+      const offers = await runOffers().catch((err) => ({ error: (err as Error).message }));
+      return json({ ok: true, reminders, digests, unconfirmed, flights, adminAlerts, offers });
     } catch (err) {
       console.error(err);
       return json({ error: (err as Error).message }, 500);
@@ -222,6 +263,10 @@ Deno.serve(async (req) => {
   if (userErr || !userData.user) return json({ error: "unauthorized" }, 401);
 
   const body = await req.json().catch(() => ({}));
+  // Right after "שליחה לכל הנהגים" / "אני לוקח": send the due offer notifications now instead of in ≤5 minutes
+  if (body.offers) {
+    try { return json(await runOffers()); } catch (err) { return json({ error: (err as Error).message }, 500); }
+  }
   if (!body.test) return json({ error: "bad request" }, 400);
 
   const { data: subs } = await admin.from("push_subscriptions")

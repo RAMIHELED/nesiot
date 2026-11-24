@@ -379,3 +379,14 @@ label.check { align-items: center; gap: 10px; min-height: 44px; }
 .answer-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .answer-row .btn { min-height: 52px; font-size: 1.05rem; font-weight: 800; }
 .btn.ok-solid { background: #1a7a3d; border-color: #1a7a3d; color: #fff; }
+
+/* שליחה לכל הנהגים */
+.broadcast-box { border-color: var(--warn-line); background: var(--warn-bg); }
+.offer-title { font-size: 1rem; }
+.offer-card { border: 2px solid var(--warn-line); }
+
+/* Label / value list (customer card details) */
+.details { display: grid; grid-template-columns: max-content 1fr; gap: 8px 14px; margin: 0; align-items: baseline; }
+.details dt { color: var(--muted, #6b7280); font-size: 0.9em; }
+.details dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.linkish { background: none; border: 0; padding: 0; color: var(--primary, #1d5fe0); cursor: pointer; text-align: start; }
