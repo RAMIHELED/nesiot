@@ -1,3 +1,5 @@
+import { firstNameOf } from "../lib/names";
+import { useSenderName } from "../lib/senderName";
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { supabase } from "../supabase";
@@ -12,7 +14,7 @@ import Icon from "../components/Icon";
 
 type Range = "day" | "week";
 type Filter = "all" | "unassigned" | "assigned" | "unconfirmed";
-type Tag = "cancelled" | "unassigned" | "self" | "contractor";
+type Tag = "cancelled" | "moved" | "unassigned" | "self" | "contractor";
 
 const DOW = ["א׳", "ב׳", "ג׳", "ד׳", "ה׳", "ו׳", "ש׳"];
 /** Sunday of the week that holds the date (YYYY-MM-DD) */
@@ -20,7 +22,7 @@ const weekStartOf = (d: string) => addDays(d, -new Date(`${d}T12:00:00`).getDay(
 const monthTitle = (d: string) => new Date(`${d}T12:00:00`).toLocaleDateString("he-IL", { month: "long", year: "numeric" });
 
 const tagOf = (r: RideWithNames): Tag =>
-  r.status === "cancelled" ? "cancelled" : !r.driver ? "unassigned" : r.driver.is_self ? "self" : "contractor";
+  r.status === "moved" ? "moved" : r.status === "cancelled" ? "cancelled" : !r.driver ? "unassigned" : r.driver.is_self ? "self" : "contractor";
 
 export default function Calendar() {
   const orgId = useOrgId();
@@ -48,7 +50,7 @@ export default function Calendar() {
     setLoading(true);
     supabase
       .from("rides")
-      .select("*, customer:customers(name, phone, warning), driver:drivers(name, is_self, phone, car_model, car_plate)")
+      .select("*, customer:customers(name, phone, warning), driver:drivers(name, first_name, is_self, phone, car_model, car_plate)")
       .eq("org_id", orgId)
       .gte("ride_date", ws)
       .lte("ride_date", we)
@@ -145,7 +147,7 @@ export default function Calendar() {
         </button>
         {unconfirmed > 0 && (
           <button className={`chip chip-unassigned ${filter === "unconfirmed" ? "on" : ""}`} onClick={() => setFilter("unconfirmed")}>
-            ⏳ לא אישרו <b>{unconfirmed}</b>
+            ❓ לא אישרו <b>{unconfirmed}</b>
           </button>
         )}
       </div>
@@ -162,14 +164,14 @@ export default function Calendar() {
               const tag = tagOf(r);
               const profit = r.price != null ? r.price - (r.driver?.is_self ? 0 : r.driver_cost ?? 0) : null;
               const handed = (r as { handed_to?: string | null }).handed_to;
-              const chip = tag === "cancelled" ? (handed ? `הועברה ל${handed}` : "בוטלה")
+              const chip = tag === "moved" ? "🔀 נסיעה הוזזה" : tag === "cancelled" ? (handed ? `הועברה ל${handed}` : "בוטלה")
                 : tag === "unassigned" ? ((r as { offer_sent_at?: string | null }).offer_sent_at ? "📣 נשלח לכל הנהגים" : "לא שובץ")
                   : tag === "self" ? "אני נוהג"
-                    : `${r.driver_status === "confirmed" ? "✓ " : r.driver_status === "sent" ? "⏳ " : ""}${r.driver!.name}`;
+                    : `${r.driver_status === "confirmed" ? "✓ " : r.driver_status === "sent" ? "❓ " : ""}${r.driver!.name}`;
               const fl = flightLabel(r);
               return (
                 <li key={r.id}>
-                  <Link to={`/rides/${r.id}`} className={`ride ${tag === "cancelled" ? "is-cancelled" : ""}`}>
+                  <Link to={`/rides/${r.id}`} className={`ride ${tag === "cancelled" ? "is-cancelled" : tag === "moved" ? "is-moved" : ""}`}>
                     <div className="ride-top">
                       <span className="ride-time">{shortTime(r.ride_time) || "--:--"}</span>
                       <span className={`ride-chip c-${tag}`}>{chip}</span>
@@ -270,7 +272,7 @@ function DriversDay({ drivers, rides, date, absences, canEdit, onSent }: {
           {canEdit && !d.is_self && (() => {
             const allConfirmed = mine.every((r) => r.driver_status === "confirmed");
             const allSent = mine.every((r) => r.driver_status !== "none");
-            const label = sentNow.has(d.id) ? "נשלח ✓" : allConfirmed ? "✓ אישר הכל" : allSent ? "⏳ שליחה שוב" : "💬 סידור";
+            const label = sentNow.has(d.id) ? "נשלח ✓" : allConfirmed ? "✓ אישר הכל" : allSent ? "❓ שליחה שוב" : "💬 סידור";
             return toWaPhone(d.phone)
               ? <a className="btn small" href={waLink(d.phone, scheduleFor(d, mine))} target="_blank" rel="noreferrer"
                   onClick={() => markSent(d, mine)}>{label}</a>
@@ -308,6 +310,7 @@ function CustomersDay({ rides, date, onSent }: {
   rides: RideWithNames[]; date: string; onSent: (rideIds: string[], at: string) => void;
 }) {
   const { org } = useSession();
+  const senderName = useSenderName(org?.id, org?.name);
   const groups = new Map<string, RideWithNames[]>();
   for (const r of rides) {
     if (!r.customer_id) continue;
@@ -333,9 +336,9 @@ function CustomersDay({ rides, date, onSent }: {
         const c = g[0].customer!;
         const sent = g.every((r) => r.customer_reminded_at);
         const noDriver = g.some((r) => !r.driver);
-        const text = customerReminderMessage(c.name, org?.name ?? "", date, g.map((r) => ({
+        const text = customerReminderMessage(c.name, senderName, date, g.map((r) => ({
           ride_time: r.ride_time, pickup: r.pickup, dropoff: r.dropoff, flight_number: r.flight_number, passengers: r.passengers,
-          driver_name: r.driver?.name, driver_phone: r.driver?.phone, car_model: r.driver?.car_model, car_plate: r.driver?.car_plate,
+          driver_name: r.driver ? firstNameOf(r.driver) : null, driver_phone: r.driver?.phone, car_plate: r.driver?.car_plate,
         })));
         return (
           <div key={g[0].customer_id} className="driver-row">

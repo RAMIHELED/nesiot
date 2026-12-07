@@ -82,7 +82,7 @@ Deno.serve(async (req) => {
   if (orgErr || !org) return json({ error: "forbidden" }, 403);
 
   const [{ data: customers }, { data: recent }, { data: drivers }] = await Promise.all([
-    supabase.from("customers").select("id,name,phone").eq("org_id", body.org_id).limit(500),
+    supabase.from("customers").select("id,name,phone,phone2").eq("org_id", body.org_id).is("archived_at", null).limit(500),
     supabase.from("rides").select("pickup,dropoff").eq("org_id", body.org_id)
       .order("created_at", { ascending: false }).limit(300),
     supabase.from("drivers").select("id,name,is_self").eq("org_id", body.org_id).eq("active", true).limit(100),
@@ -106,7 +106,7 @@ Deno.serve(async (req) => {
     ...(drivers ?? []).map((d) => `${d.id} | ${d.name} | ${d.is_self ? "self (the owner, 'אני')" : ""}`),
     "Customer: set customer_id only when the message contains that customer's phone number. Otherwise leave customer_id null and put the name as written in customer_name (the app will suggest similar customers).",
     "Known customers (id | name | phone):",
-    ...(customers ?? []).map((c) => `${c.id} | ${c.name} | ${c.phone ?? ""}`),
+    ...(customers ?? []).map((c) => `${c.id} | ${c.name} | ${[c.phone, c.phone2].filter(Boolean).join(", ")}`),
     "Known places:",
     ...[...places].slice(0, 200),
   ].join("\n");

@@ -1,4 +1,5 @@
 // Platform admin: all businesses with usage, open a new business, status + notes.
+import AdminDeleted from "../components/AdminDeleted";
 import { useEffect, useState, type FormEvent } from "react";
 import { Link, Navigate } from "react-router-dom";
 import { supabase } from "../supabase";
@@ -326,6 +327,8 @@ export default function Admin() {
                 </div>
               )}
             </div>
+
+            <AdminDeleted orgId={b.id} />
           </li>
         ) : (
           <li key={b.id} className="card clickable" onClick={() => startEdit(b)}>

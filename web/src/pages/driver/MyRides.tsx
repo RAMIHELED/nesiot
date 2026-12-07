@@ -183,7 +183,7 @@ export default function MyRides() {
           ))}
         </section>
       )}
-      {waiting > 0 && <div className="alert">⏳ {waiting} נסיעות מחכות לאישור שלך</div>}
+      {waiting > 0 && <div className="alert">❓ {waiting} נסיעות מחכות לאישור שלך</div>}
       {toCollect > 0 && <div className="alert">💵 {toCollect} נסיעות שבהן צריך לרשום כמה גבית מהלקוח</div>}
       {overlaps > 0 && <div className="alert">⚠️ יש לך נסיעות חופפות בזמן. בדוק את הנסיעות המסומנות ואם צריך לחץ "לא יכול".</div>}
       {error && <p className="error">{error}</p>}
@@ -195,13 +195,13 @@ export default function MyRides() {
           <h3 className="day">{dayLabel(date)}</h3>
           <ul className="cards">
             {list.map((r) => {
-              const cancelled = r.status === "cancelled";
+              const cancelled = r.status === "cancelled" || r.status === "moved";
               return (
                 <li key={r.id} className={`ride ${cancelled ? "is-cancelled" : ""}`}>
                   <div className="ride-top">
                     <span className="ride-time">{r.ride_time?.slice(0, 5) ?? "--:--"}</span>
                     <span className={`ride-chip ${cancelled ? "c-cancelled" : r.driver_status === "confirmed" ? "c-self" : "c-unassigned"}`}>
-                      {cancelled ? "בוטלה" : r.driver_status === "confirmed" ? "✓ אישרת" : "ממתין לאישורך"}
+                      {r.status === "moved" ? "🔀 הוזזה" : cancelled ? "בוטלה" : r.driver_status === "confirmed" ? "✓ אישרת" : "ממתין לאישורך"}
                     </span>
                   </div>
                   {multi && r.org_name && <div className="small"><span className="role-badge">{r.org_name}</span></div>}

@@ -2,7 +2,7 @@
 // On a phone the file opens the share sheet (WhatsApp, mail…); on a computer it is downloaded.
 import type { Cell, Row } from "write-excel-file";
 import { supabase } from "../supabase";
-import { toWaPhone } from "./whatsapp";
+import { toWaPhone, waSafe } from "./whatsapp";
 
 export type VatMode = "excluded" | "included" | "exempt";
 type R = {
@@ -133,7 +133,7 @@ export async function sendByWhatsApp(blob: Blob, fileName: string, title: string
   const how = await deliverFile(blob, fileName, title, text);
   if (how === "downloaded") {
     const p = toWaPhone(phone);
-    const msg = `${text}\n(הקובץ ${fileName} מצורף)`;
+    const msg = waSafe(`${text}\n(הקובץ ${fileName} מצורף)`);
     window.open(p ? `https://wa.me/${p}?text=${encodeURIComponent(msg)}` : `https://wa.me/?text=${encodeURIComponent(msg)}`, "_blank");
   }
   return how;

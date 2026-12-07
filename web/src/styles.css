@@ -390,3 +390,9 @@ label.check { align-items: center; gap: 10px; min-height: 44px; }
 .details dt { color: var(--muted, #6b7280); font-size: 0.9em; }
 .details dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .linkish { background: none; border: 0; padding: 0; color: var(--primary, #1d5fe0); cursor: pointer; text-align: start; }
+
+/* A ride that was moved to another date/time (the old one stays in the diary) */
+.ride.is-moved { opacity: 0.75; }
+.ride.is-moved .ride-time, .ride.is-moved .route-line { text-decoration: line-through; color: var(--danger, #c62828); }
+.ride-chip.c-moved { background: #fde8e8; color: var(--danger, #c62828); font-weight: 700; }
+.moved-banner { color: var(--danger, #c62828); font-weight: 600; }

@@ -193,7 +193,7 @@ function PriceFields({ d, set, customers }: { d: Draft; set: (d: Draft) => void;
         לקוח
         <select value={d.customer_id} onChange={(e) => set({ ...d, customer_id: e.target.value })}>
           <option value="">כללי (לכל הלקוחות)</option>
-          {customers.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+          {customers.filter((c) => !c.archived_at || c.id === d.customer_id).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
         </select>
       </label>
       <div className="row">

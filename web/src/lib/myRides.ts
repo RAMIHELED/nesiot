@@ -14,7 +14,7 @@ export type MyRide = {
   driver_cost: number | null;
   distance_km: number | null;
   duration_min: number | null;
-  status: "active" | "cancelled";
+  status: "active" | "cancelled" | "moved";
   driver_status: "none" | "sent" | "confirmed" | "declined";
   driver_token: string | null;
   driver_paid_at: string | null;

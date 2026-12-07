@@ -1,13 +1,16 @@
 import { Link } from "react-router-dom";
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
 import { supabase } from "../supabase";
-import { useCanEdit, useOrgId } from "../lib/session";
+import { useCanEdit, useOrgId, useSession } from "../lib/session";
 import { money, today } from "../lib/format";
 import type { Customer } from "../types";
+import VoiceButton from "../components/VoiceButton";
+import { restoreFromArchive } from "../lib/archive";
+import { joinName, splitName } from "../lib/names";
 
 export type Draft = {
-  name: string; phone: string; email: string; kind: "private" | "company"; notes: string;
+  first_name: string; last_name: string; phone: string; phone2: string; email: string; kind: "private" | "company"; notes: string;
   report_via: "whatsapp" | "email"; default_price: string; default_driver_cost: string;
 };
 
@@ -46,8 +49,10 @@ const PAGE = 50;           // customers shown before "show more"
 type Stats = { customer_id: string; rides_count: number; last_ride_date: string | null; next_ride_date: string | null };
 
 export const toDraft = (c?: Customer): Draft => ({
-  name: c?.name ?? "",
+  first_name: c?.first_name ?? (c?.kind === "company" ? c?.name : splitName(c?.name).first) ?? "",
+  last_name: c?.last_name ?? (c?.kind === "company" ? "" : splitName(c?.name).last),
   phone: c?.phone ?? "",
+  phone2: c?.phone2 ?? "",
   email: c?.email ?? "",
   kind: c?.kind ?? "private",
   notes: c?.notes ?? "",
@@ -57,8 +62,11 @@ export const toDraft = (c?: Customer): Draft => ({
 });
 
 export const toRow = (d: Draft) => ({
-  name: d.name.trim(),
+  name: joinName(d.first_name, d.kind === "company" ? "" : d.last_name),
+  first_name: d.first_name.trim(),
+  last_name: d.kind === "company" ? null : d.last_name.trim() || null,
   phone: d.phone.trim() || null,
+  phone2: d.phone2.trim() || null,
   email: d.email.trim() || null,
   kind: d.kind,
   notes: d.notes.trim() || null,
@@ -79,12 +87,15 @@ export const shortDate = (iso: string) => iso.split("-").reverse().slice(0, 2).j
 
 export default function Customers() {
   const orgId = useOrgId();
+  const { isAdmin } = useSession();
   const canEdit = useCanEdit();
-  const [list, setList] = useState<Customer[]>([]);
+  const [allList, setList] = useState<Customer[]>([]);
+  const list = useMemo(() => allList.filter((c) => !c.archived_at), [allList]);
+  const archived = useMemo(() => allList.filter((c) => c.archived_at), [allList]);
   const [balances, setBalances] = useState<Map<string, Balance>>(new Map());
   const [q, setQ] = useState("");
   type Sort = "recent" | "debt" | "rides" | "name";
-  type Filter = "all" | "debt" | "regular" | "once" | "none";
+  type Filter = "all" | "debt" | "regular" | "once" | "none" | "archived";
   const [sort, setSort] = useState<Sort>("recent");
   const [filter, setFilter] = useState<Filter>("all");
   const [stats, setStats] = useState<Map<string, Stats>>(new Map());
@@ -139,13 +150,13 @@ export default function Customers() {
   const shown = useMemo(() => {
     const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
     const digits = q.replace(/\D/g, "");
-    const f = list.filter((c) => {
+    const f = (filter === "archived" ? archived : list).filter((c) => {
       const hay = `${c.name} ${c.email ?? ""} ${c.notes ?? ""}`.toLowerCase();
-      const phoneDigits = (c.phone ?? "").replace(/\D/g, "");
+      const phoneDigits = `${c.phone ?? ""} ${c.phone2 ?? ""}`.replace(/\D/g, " ");
       const textOk = words.every((w) => hay.includes(w)) || (digits.length >= 3 && phoneDigits.includes(digits));
       if (!textOk) return false;
       const n = countOf(c.id);
-      return filter === "all" ? true
+      return filter === "all" || filter === "archived" ? true
         : filter === "debt" ? debtOf(c.id) > 0
           : filter === "regular" ? n >= REGULAR_RIDES
             : filter === "once" ? n === 1
@@ -158,9 +169,10 @@ export default function Customers() {
           : sort === "rides" ? countOf(b.id) - countOf(a.id) || byName(a, b)
             : byName(a, b));
     return sorted;
-  }, [list, balances, stats, q, sort, filter]);
+  }, [list, archived, balances, stats, q, sort, filter]);
 
   useEffect(() => setLimit(PAGE), [q, sort, filter]);
+  useEffect(() => { if (filter === "archived" && archived.length === 0) setFilter("all"); }, [filter, archived.length]);
 
   return (
     <div className="stack">
@@ -187,6 +199,7 @@ export default function Customers() {
           <button className={`chip ${filter === "regular" ? "on" : ""}`} onClick={() => setFilter("regular")}>קבועים <b>{regularCount}</b></button>
           <button className={`chip ${filter === "once" ? "on" : ""}`} onClick={() => setFilter("once")}>חד-פעמיים <b>{onceCount}</b></button>
         </>}
+        {isAdmin && archived.length > 0 && <button className={`chip ${filter === "archived" ? "on" : ""}`} onClick={() => setFilter("archived")}>🗑 נמחקו <b>{archived.length}</b></button>}
       </div>
       <label className="row small sort-row">
         <span className="muted">מיון:</span>
@@ -209,7 +222,15 @@ export default function Customers() {
             <li key={c.id} className={`card clickable ${old ? "debt-old" : ""}`} onClick={() => navigate(`/customers/${c.id}`)}>
               <div className="row between">
                 <strong>{c.warning ? "⚠️ " : ""}{c.name}</strong>
-                {b && b.balance > 0
+                {c.archived_at ? (
+                  isAdmin
+                    ? <button className="btn small" onClick={async (e) => {
+                        e.stopPropagation();
+                        const err = await restoreFromArchive("customer", c.id);
+                        if (err) setError(err); else load();
+                      }}>↩ שחזור</button>
+                    : <span className="badge">נמחק</span>
+                ) : b && b.balance > 0
                   ? <span className={`badge ${old ? "badge-debt-old" : "badge-debt"}`}>חוב {money(b.balance)}</span>
                   : b && b.balance < 0
                     ? <span className="badge">זכות {money(-b.balance)}</span>
@@ -217,7 +238,7 @@ export default function Customers() {
               </div>
               <div className="row between small muted">
                 <span>
-                  {c.phone && <span dir="ltr">{c.phone}</span>}
+                  {c.phone && <span dir="ltr">{c.phone}</span>}{c.phone2 && <>, <span dir="ltr">{c.phone2}</span></>}
                   {stats.get(c.id) && (
                     <>
                       {c.phone ? " · " : ""}
@@ -243,6 +264,8 @@ export default function Customers() {
 
       {canEdit && <form onSubmit={add} className="panel stack">
         <strong>לקוח חדש</strong>
+        <CustomerVoice orgId={orgId} d={newDraft} set={setNewDraft}
+          example={'לדוגמה: "חברת אלפא, 03-1234567, office@alpha.co.il, מחיר קבוע 200, דוח במייל"'} />
         <CustomerFields d={newDraft} set={setNewDraft} />
         <button className="btn primary">הוספה</button>
       </form>}
@@ -349,13 +372,28 @@ export function CustomerAccount({ customer, balance, onChange, canEdit }: { cust
 export function CustomerFields({ d, set }: { d: Draft; set: (d: Draft) => void }) {
   return (
     <>
-      <input required placeholder="שם" value={d.name} onChange={(e) => set({ ...d, name: e.target.value })} />
-      <input placeholder="טלפון" dir="ltr" inputMode="tel" value={d.phone} onChange={(e) => set({ ...d, phone: e.target.value })} />
-      <input placeholder="מייל" dir="ltr" type="email" value={d.email} onChange={(e) => set({ ...d, email: e.target.value })} />
-      <select value={d.kind} onChange={(e) => set({ ...d, kind: e.target.value as Draft["kind"] })}>
+      <select value={d.kind} onChange={(e) => {
+        const kind = e.target.value as Draft["kind"];
+        set(kind === "company"
+          ? { ...d, kind, first_name: joinName(d.first_name, d.last_name), last_name: "" }
+          : { ...d, kind, ...(d.last_name ? {} : { first_name: splitName(d.first_name).first, last_name: splitName(d.first_name).last }) });
+      }}>
         <option value="private">פרטי</option>
         <option value="company">חברה</option>
       </select>
+      {d.kind === "company" ? (
+        <input required placeholder="שם החברה" value={d.first_name} onChange={(e) => set({ ...d, first_name: e.target.value })} />
+      ) : (
+        <div className="row">
+          <input required placeholder="שם פרטי" value={d.first_name} onChange={(e) => set({ ...d, first_name: e.target.value })} />
+          <input placeholder="שם משפחה" value={d.last_name} onChange={(e) => set({ ...d, last_name: e.target.value })} />
+        </div>
+      )}
+      <div className="row">
+        <input placeholder="טלפון" dir="ltr" inputMode="tel" value={d.phone} onChange={(e) => set({ ...d, phone: e.target.value })} />
+        <input placeholder="טלפון נוסף" dir="ltr" inputMode="tel" value={d.phone2} onChange={(e) => set({ ...d, phone2: e.target.value })} />
+      </div>
+      <input placeholder="מייל" dir="ltr" type="email" value={d.email} onChange={(e) => set({ ...d, email: e.target.value })} />
       <input placeholder="הערות" value={d.notes} onChange={(e) => set({ ...d, notes: e.target.value })} />
       <div className="row">
         <label>
@@ -384,5 +422,74 @@ export function ReportVia({ value, email, onChange }: { value: "whatsapp" | "ema
       </select>
       {value === "email" && !email.trim() && <span className="small error">צריך למלא כתובת מייל</span>}
     </label>
+  );
+}
+
+/**
+ * Fill customer fields by voice (or pasted text). Only what was said is changed,
+ * so it also works for editing an existing customer ("המייל החדש הוא…").
+ */
+export function CustomerVoice({ orgId, d, set, example }: { orgId: string; d: Draft; set: (d: Draft) => void; example: string }) {
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+  const base = useRef("");
+  const dRef = useRef(d);
+  dRef.current = d;
+  const join = (a: string, b: string) => (a ? `${a}\n${b}` : b);
+
+  const parse = async (override?: string) => {
+    const t = (override ?? text).trim();
+    if (!t) return;
+    setBusy(true); setMsg(null);
+    const { data, error } = await supabase.functions.invoke("parse-customer", { body: { text: t, org_id: orgId } });
+    setBusy(false);
+    if (error || !data?.customer) return setMsg("הפענוח נכשל. אפשר למלא ידנית.");
+    const p = data.customer as {
+      name: string | null; phone: string | null; phone2?: string | null; email: string | null; kind: string | null; notes: string | null;
+      default_price: number | null; default_driver_cost: number | null; report_via: string | null; missing?: string[];
+    };
+    const cur = dRef.current;
+    const email = p.email?.trim().toLowerCase().replace(/\s+/g, "") || null;
+    set({
+      ...cur,
+      ...(p.name?.trim()
+        ? (p.kind ?? cur.kind) === "company"
+          ? { first_name: p.name.trim(), last_name: "" }
+          : { first_name: splitName(p.name).first, last_name: splitName(p.name).last }
+        : {}),
+      phone: p.phone?.trim() || cur.phone,
+      phone2: p.phone2?.trim() || cur.phone2,
+      email: email && /^[^@]+@[^@]+\.[^@]+$/.test(email) ? email : cur.email,
+      kind: p.kind === "company" || p.kind === "private" ? p.kind : cur.kind,
+      notes: p.notes?.trim() ? (cur.notes.trim() && !cur.notes.includes(p.notes.trim()) ? `${cur.notes.trim()}\n${p.notes.trim()}` : p.notes.trim()) : cur.notes,
+      default_price: p.default_price != null && p.default_price >= 0 ? String(p.default_price) : cur.default_price,
+      default_driver_cost: p.default_driver_cost != null && p.default_driver_cost >= 0 ? String(p.default_driver_cost) : cur.default_driver_cost,
+      report_via: p.report_via === "email" || p.report_via === "whatsapp" ? p.report_via : cur.report_via,
+    });
+    const miss = (p.missing ?? []).filter((m) => !(m === "שם" && cur.first_name.trim()));
+    setMsg(miss.length ? `חסר: ${miss.join(", ")}. אפשר להקליט שוב רק את מה שחסר.` : "✓ מולא. בדקו את הפרטים ושמרו.");
+  };
+
+  return (
+    <div className="stack" style={{ gap: 6 }}>
+      <label>
+        אפשר להקליט או להדביק. {example}
+        <textarea rows={2} value={text} onChange={(e) => { setText(e.target.value); setMsg(null); }} />
+      </label>
+      <div className="row">
+        <VoiceButton
+          label={text.trim() ? "🎤 הוספה בהקלטה" : "🎤 הקלטה"}
+          onStart={() => { base.current = text.trim(); setMsg(null); }}
+          onText={(t) => setText(join(base.current, t))}
+          onEnd={(t) => parse(join(base.current, t))}
+        />
+        <button type="button" className="btn primary" onClick={() => parse()} disabled={busy || !text.trim()}>
+          {busy ? "מפענח…" : "✨ מלא אוטומטית"}
+        </button>
+        {text.trim() && <button type="button" className="btn link small" onClick={() => { setText(""); setMsg(null); }}>ניקוי</button>}
+      </div>
+      {msg && <span className={msg.startsWith("✓") ? "small" : "alert small"}>{msg}</span>}
+    </div>
   );
 }

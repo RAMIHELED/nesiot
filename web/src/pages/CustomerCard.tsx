@@ -1,4 +1,5 @@
 // Customer card: details, balance + payments, ride history, statement to WhatsApp.
+import { archiveWithConfirm, restoreFromArchive } from "../lib/archive";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { supabase } from "../supabase";
@@ -8,7 +9,7 @@ import { money, today } from "../lib/format";
 import { waLink, toWaPhone } from "../lib/whatsapp";
 import { allocate, monthText, openDebtText, type StmtPayment, type StmtRide } from "../lib/statement";
 import type { Customer } from "../types";
-import { CustomerAccount, CustomerFields, shortDate, toDraft, toRow, type Balance, type Draft } from "./Customers";
+import { CustomerAccount, CustomerFields, CustomerVoice, shortDate, toDraft, toRow, type Balance, type Draft } from "./Customers";
 
 type RideRow = StmtRide & { driver_id: string | null; drivers: { name: string } | null };
 
@@ -22,7 +23,7 @@ export default function CustomerCard() {
   const { id } = useParams();
   const navigate = useNavigate();
   const canEdit = useCanEdit();
-  const { org, session } = useSession();
+  const { org, session, isAdmin } = useSession();
   const t = today();
 
   const [customer, setCustomer] = useState<Customer | null>(null);
@@ -105,13 +106,10 @@ export default function CustomerCard() {
 
   const remove = async () => {
     if (!customer) return;
-    if (rides.length > 0) {
-      return setError(`ל${customer.name} יש ${rides.length} נסיעות במערכת, ולכן אי אפשר למחוק אותו. אפשר לערוך את הפרטים.`);
-    }
-    if (!window.confirm(`למחוק את ${customer.name}?`)) return;
-    const { error } = await supabase.from("customers").delete().eq("id", id);
-    if (error) return setError(error.message);
-    navigate("/customers");
+    // Always the hidden archive: history, debts and reports stay correct
+    const r = await archiveWithConfirm("customer", customer.id, customer.name);
+    if (r.error) return setError(r.error);
+    if (r.ok) navigate("/customers");
   };
 
   const copy = async () => {
@@ -133,10 +131,22 @@ export default function CustomerCard() {
     <div className="stack">
       <Link to="/customers" className="small">→ לכל הלקוחות</Link>
 
+      {customer.archived_at && (
+        <div className="alert row between">
+          <span>🗑 הלקוח נמחק. הוא לא מופיע ברשימות ובבחירת לקוח.</span>
+          {isAdmin && <button className="btn small" onClick={async () => {
+            const e = await restoreFromArchive("customer", customer.id);
+            if (e) setError(e); else load();
+          }}>שחזור</button>}
+        </div>
+      )}
+
       {/* Details */}
       <div className="panel stack">
         {editing ? (
           <form onSubmit={save} className="stack">
+            {org && <CustomerVoice orgId={org.id} d={draft} set={setDraft}
+              example={'לדוגמה: "המייל החדש הוא dana@gmail.com, מחיר קבוע 180"'} />}
             <CustomerFields d={draft} set={setDraft} />
             <div className="row">
               <button className="btn primary">שמירה</button>
@@ -161,6 +171,16 @@ export default function CustomerCard() {
                   </span>
                 ) : <span className="muted">—</span>}
               </dd>
+              {customer.phone2 && <>
+                <dt>טלפון נוסף</dt>
+                <dd>
+                  <span className="row" style={{ gap: 6 }}>
+                    <bdi dir="ltr">{customer.phone2}</bdi>
+                    <a className="btn small" href={`tel:${customer.phone2}`}>📞 חיוג</a>
+                    {toWaPhone(customer.phone2) && <a className="btn small" href={`https://wa.me/${toWaPhone(customer.phone2)}`} target="_blank" rel="noreferrer">💬 וואטסאפ</a>}
+                  </span>
+                </dd>
+              </>}
               <dt>מייל</dt>
               <dd>{customer.email ? <a dir="ltr" href={`mailto:${customer.email}`}>{customer.email}</a> : <span className="muted">—</span>}</dd>
               <dt>דוח חודשי</dt>

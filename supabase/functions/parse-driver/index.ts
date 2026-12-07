@@ -16,6 +16,7 @@ const driverTool = {
         type: ["string", "null"],
         description: "mobile phone as digits, e.g. 0501234567. Convert spoken Hebrew numbers (אפס חמש אפס...) to digits.",
       },
+      phone2: { type: ["string", "null"], description: "a second phone number, if two are given (digits)" },
       seats: {
         type: ["integer", "null"],
         description: "number of passenger seats / places in the car (מקומות, מושבים, נוסעים). Hebrew number words count.",

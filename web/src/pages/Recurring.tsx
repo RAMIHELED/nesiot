@@ -345,7 +345,7 @@ function TemplateFields({ d, set, customers, drivers }: {
         לקוח
         <select value={d.customer_id} onChange={(e) => set({ ...d, customer_id: e.target.value })}>
           <option value="">— ללא —</option>
-          {customers.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+          {customers.filter((c) => !c.archived_at || c.id === d.customer_id).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
         </select>
       </label>
       <label>איסוף<input required value={d.pickup} onChange={(e) => set({ ...d, pickup: e.target.value })} /></label>

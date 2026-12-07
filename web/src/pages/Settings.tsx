@@ -93,7 +93,8 @@ export default function Settings() {
         {org && <div className="small muted">{org.name} · {ROLE_LABELS[org.role]}</div>}
       </div>
 
-      {orgs.length > 1 && (
+      {/* Switching between businesses: platform admin only */}
+      {isAdmin && orgs.length > 1 && (
         <label>
           עסק
           <select value={org?.id} onChange={(e) => setOrgId(e.target.value)}>

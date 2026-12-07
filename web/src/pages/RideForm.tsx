@@ -1,8 +1,10 @@
+import { firstNameOf } from "../lib/names";
+import { useSenderName } from "../lib/senderName";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { supabase } from "../supabase";
 import { useCanEdit, useOrgId, useSession } from "../lib/session";
-import { dayLabel, money, today } from "../lib/format";
+import { dayLabel, isAirport, money, shortTime, today } from "../lib/format";
 import { flightLabel } from "../lib/flight";
 import { customerDriverMessage, rideMessage, waLink } from "../lib/whatsapp";
 import { driverAvailability, hhmm, interval, type Availability, type TimedRide } from "../lib/availability";
@@ -31,7 +33,7 @@ type Form = {
   driver_cost: string;
   notes: string;
   passenger_name: string;
-  status: "active" | "cancelled";
+  status: "active" | "cancelled" | "moved" | "deleted";
   driver_collects: boolean;
 };
 
@@ -74,6 +76,7 @@ export default function RideForm() {
   const canEdit = useCanEdit();
   const orgId = useOrgId();
   const { org } = useSession();
+  const senderName = useSenderName(org?.id, org?.name);
   const navigate = useNavigate();
   // /rides/new?customer=<id> (from the customer card) pre-selects the customer
   const [params, setParams] = useSearchParams();
@@ -153,6 +156,9 @@ export default function RideForm() {
         return;
       }
       const r = data as Ride;
+      const rx = r as Ride & { moved_to?: string | null; moved_from?: string | null };
+      orig.current = { date: r.ride_date, time: r.ride_time ? r.ride_time.slice(0, 5) : "", status: r.status };
+      setMoved({ to: rx.moved_to ?? null, from: rx.moved_from ?? null });
       setForm({
         customer_id: r.customer_id ?? "",
         new_customer_name: "",
@@ -399,29 +405,40 @@ export default function RideForm() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sharedText]);
 
-  // Delete a future ride (instead of marking it cancelled). Not for fixed rides:
-  // the nightly job would create the same date again.
+  // The ride as loaded (to notice a date/time change) and its "moved" links
+  const orig = useRef<{ date: string; time: string; status: string } | null>(null);
+  const [moved, setMoved] = useState<{ to: string | null; from: string | null }>({ to: null, from: null });
+  const [movedInfo, setMovedInfo] = useState<string | null>(null);
+  useEffect(() => {
+    const other = moved.to ?? moved.from;
+    if (!other) { setMovedInfo(null); return; }
+    supabase.from("rides").select("ride_date, ride_time").eq("id", other).maybeSingle().then(({ data }) => {
+      const o = data as { ride_date: string; ride_time: string | null } | null;
+      setMovedInfo(o ? `${dayLabel(o.ride_date)}${o.ride_time ? ` ${shortTime(o.ride_time)}` : ""}` : null);
+    });
+  }, [moved.to, moved.from]);
+
+  // Delete = hidden archive (only the platform admin can see and restore). Two confirmations.
   const [deleting, setDeleting] = useState(false);
   const confirm_ = (m: string) => window.confirm(m);
-  const canDelete = !isNew && canEdit && form.ride_date >= today();
+  const canDelete = !isNew && canEdit && form.status !== "deleted";
   const deleteRide = async () => {
-    if (recurringId) {
-      alert("זו נסיעה קבועה: אם תימחק היא תיווצר שוב אוטומטית. סמנו \"הנסיעה בוטלה\", או ערכו את הנסיעה הקבועה.");
-      return;
-    }
     if (ridePayment) {
       alert("רשום תשלום על הנסיעה הזו. קודם בטלו את התשלום, ואז אפשר למחוק.");
       return;
     }
     const told = driver && !driver.is_self && confirm && confirm.driver_id === driver.id &&
       (confirm.driver_status === "sent" || confirm.driver_status === "confirmed");
-    const msg = "למחוק את הנסיעה לגמרי? אי אפשר לשחזר אותה." +
+    const past = form.ride_date < today();
+    const msg = "למחוק את הנסיעה?" +
+      (past ? "\nהנסיעה כבר עברה: היא תצא מהדוחות ומהחשבון של הלקוח." : "") +
       (told ? `\n\n${driver!.name} כבר קיבל את הנסיעה. זכרו לעדכן אותו.` : "");
     if (!confirm_(msg)) return;
+    if (!confirm_("אישור שני: הנסיעה תימחק ולא תופיע יותר במערכת. למחוק?")) return;
     setDeleting(true);
-    const { error } = await supabase.from("rides").delete().eq("id", id!);
+    const { error } = await supabase.rpc("delete_ride", { p_id: id! });
     setDeleting(false);
-    if (error) { setError(error.message); return; }
+    if (error) { setError(error.message.includes("delete_ride") ? "צריך להריץ את עדכון 0032 ב-Supabase" : error.message); return; }
     if (window.history.length > 1) navigate(-1); else navigate("/", { replace: true });
   };
 
@@ -446,8 +463,27 @@ export default function RideForm() {
 
   const save = async (e: FormEvent) => {
     e.preventDefault();
-    setSaving(true);
     setError(null);
+
+    // Required: date, time, pickup, destination; a flight number when the ride is to/from Ben Gurion
+    if (form.status === "active") {
+      const miss = [
+        !form.ride_date && "תאריך", !form.ride_time && "שעה",
+        !form.pickup.trim() && "מוצא", !form.dropoff.trim() && "יעד",
+        (isAirport(form.pickup) || isAirport(form.dropoff)) && !form.flight_number.trim() && "מספר טיסה (נסיעה לנתב״ג או ממנו)",
+      ].filter(Boolean) as string[];
+      if (miss.length) { setError(`חסר: ${miss.join(", ")}`); return; }
+    }
+
+    // Date/time changed on an existing ride: offer to keep the old one in the diary as "נסיעה הוזזה"
+    const o = orig.current;
+    let moveTo: { date: string; time: string } | null = null;
+    if (!isNew && o && o.status === "active" && form.status === "active" && (form.ride_date !== o.date || form.ride_time !== o.time)) {
+      if (window.confirm(`התאריך או השעה השתנו.\n\nאישור = "נסיעה הוזזה": נוצרת נסיעה חדשה ב-${dayLabel(form.ride_date)} ${form.ride_time}, והנסיעה הקודמת נשארת ביומן מסומנת באדום "נסיעה הוזזה".\nביטול = רק לעדכן את התאריך והשעה של הנסיעה הזו.`)) {
+        moveTo = { date: form.ride_date, time: form.ride_time };
+      }
+    }
+    setSaving(true);
 
     let customerId = form.customer_id || null;
     if (!customerId && form.new_customer_name.trim()) {
@@ -467,8 +503,8 @@ export default function RideForm() {
       org_id: orgId,
       customer_id: customerId,
       driver_id: form.driver_id || null,
-      ride_date: form.ride_date,
-      ride_time: strOrNull(form.ride_time),
+      ride_date: moveTo ? o!.date : form.ride_date,
+      ride_time: moveTo ? strOrNull(o!.time) : strOrNull(form.ride_time),
       pickup: strOrNull(form.pickup),
       dropoff: strOrNull(form.dropoff),
       flight_number: strOrNull(form.flight_number)?.toUpperCase().replace(/\s/g, "") ?? null,
@@ -496,11 +532,19 @@ export default function RideForm() {
       ? await supabase.from("rides").insert(row).select(CONFIRM_COLS).single()
       : await supabase.from("rides").update(row).eq("id", id).select(CONFIRM_COLS).single();
 
+    if (!res.error && moveTo) {
+      const mv = await supabase.rpc("move_ride", { p_id: id!, p_date: moveTo.date, p_time: moveTo.time });
+      setSaving(false);
+      if (mv.error) { setError(mv.error.message.includes("move_ride") ? "צריך להריץ את עדכון 0032 ב-Supabase" : mv.error.message); return; }
+      navigate(`/rides/${mv.data as string}`, { replace: true });
+      return;
+    }
     setSaving(false);
     if (res.error) {
       setError(res.error.message);
       return;
     }
+    if (orig.current) orig.current = { ...orig.current, date: form.ride_date, time: form.ride_time, status: form.status };
     setForm((f) => ({ ...f, customer_id: customerId ?? "", new_customer_name: "", new_customer_phone: "" }));
     setConfirm(res.data as unknown as Confirm);
     setSaved(true);
@@ -581,6 +625,15 @@ export default function RideForm() {
   return (
     <form onSubmit={save} className="stack">
       <h2>{isNew ? "נסיעה חדשה" : "פרטי נסיעה"}</h2>
+      {form.status === "moved" && (
+        <div className="alert moved-banner">
+          🔀 נסיעה הוזזה{movedInfo ? ` ל${movedInfo}` : ""}.{" "}
+          {moved.to && <Link to={`/rides/${moved.to}`}>לנסיעה החדשה ←</Link>}
+        </div>
+      )}
+      {form.status === "active" && moved.from && (
+        <span className="small muted">🔀 הוזזה{movedInfo ? ` מ${movedInfo}` : ""} · <Link to={`/rides/${moved.from}`}>לנסיעה המקורית</Link></span>
+      )}
       {!isNew && recurringId && (
         <p className="small">🔁 נסיעה קבועה. שינוי כאן משנה רק את התאריך הזה. <Link to={`/recurring?edit=${recurringId}`}>עריכת הנסיעה הקבועה</Link></p>
       )}
@@ -628,7 +681,7 @@ export default function RideForm() {
       <div className="field">
         <span className="field-label">לקוח</span>
         <CustomerPicker
-          customers={customers}
+          customers={customers.filter((c) => !c.archived_at || c.id === form.customer_id)}
           recent={recentCustomers}
           value={form.customer_id}
           newName={form.new_customer_name}
@@ -700,7 +753,7 @@ export default function RideForm() {
         </select>
         {driverRule && (
           <span className="small muted">
-            מחיר לנהג: {driverRule.default_cost != null ? money(driverRule.default_cost) : `${driverRule.cost_percent}% ממחיר הנסיעה`} (נכנס לעלות הקבלן, אפשר לשנות)
+            תעריף בסיסי לנהג: {driverRule.default_cost != null ? money(driverRule.default_cost) : `${driverRule.cost_percent}% ממחיר הנסיעה`} (נכנס לעלות הקבלן, אפשר לשנות)
           </span>
         )}
       </label>
@@ -731,7 +784,7 @@ export default function RideForm() {
           {confirmForDriver.driver_status === "confirmed" && <span className="ok-text">✓ {driver!.name} אישר{confirmForDriver.driver_responded_at ? ` (${timeOf(confirmForDriver.driver_responded_at)})` : ""}</span>}
           {confirmForDriver.driver_status === "sent" && (
             <>
-              <span>⏳ נשלח ל{driver!.name} ב-{timeOf(confirmForDriver.driver_sent_at)}, ממתין לאישור</span>
+              <span>❓ נשלח ל{driver!.name} ב-{timeOf(confirmForDriver.driver_sent_at)}, ממתין לאישור</span>
               <button type="button" className="btn link small" onClick={markConfirmed}>אישר בטלפון</button>
             </>
           )}
@@ -829,7 +882,7 @@ export default function RideForm() {
 
       {!isNew && (
         <label className="row check">
-          <input type="checkbox" checked={form.status === "cancelled"}
+          <input type="checkbox" checked={form.status === "cancelled"} disabled={form.status === "moved"}
             onChange={(e) => set("status", e.target.checked ? "cancelled" : "active")} />
           הנסיעה בוטלה
         </label>
@@ -841,13 +894,13 @@ export default function RideForm() {
         <div className="panel stack small">
           <strong>פרטי הנהג ללקוח</strong>
           {!driver.is_self && confirmForDriver?.driver_status !== "confirmed" && (
-            <span className="muted">⏳ {driver.name} עוד לא אישר. מומלץ לשלוח ללקוח אחרי האישור.</span>
+            <span className="muted">❓ {driver.name} עוד לא אישר. מומלץ לשלוח ללקוח אחרי האישור.</span>
           )}
           <div className="row">
             <a className="btn" target="_blank" rel="noreferrer" href={waLink(customer.phone, customerDriverMessage({
-              customer_name: customer.name, org_name: org?.name ?? "", ride_date: form.ride_date,
+              customer_name: customer.name, org_name: senderName, ride_date: form.ride_date,
               ride_time: strOrNull(form.ride_time), pickup: strOrNull(form.pickup), flight_number: strOrNull(form.flight_number),
-              driver_name: driver.name, driver_phone: driver.phone, car_model: driver.car_model, car_plate: driver.car_plate,
+              driver_name: firstNameOf(driver), driver_phone: driver.phone, car_model: null, car_plate: driver.car_plate,
             }))}>💬 שליחה ל{customer.name}</a>
             {!customer.phone && <span className="muted">אין ללקוח טלפון: וואטסאפ ייפתח לבחירת איש קשר</span>}
           </div>

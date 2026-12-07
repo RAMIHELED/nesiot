@@ -40,7 +40,7 @@ export function rideMessage(r: RideMessageInput): string {
     r.customer_name ? `👤 לקוח: ${r.customer_name}${r.customer_phone ? ` ${r.customer_phone}` : ""}` : "",
     r.driver_cost ? `💰 תשלום לנהג: ${r.driver_cost} ₪` : "",
     r.collect_amount ? `💵 לגבות מהלקוח: ${r.collect_amount} ₪` : "",
-    r.notes ? `📝 ${r.notes}` : "",
+    r.notes ? `📝 הערות: ${r.notes}` : "",
     r.response_url ? `\n👉 לאישור או אם אינך יכול: ${r.response_url}` : "",
   ];
   return lines.filter(Boolean).join("\n");
@@ -73,7 +73,7 @@ export function scheduleMessage(driverName: string, date: string, rides: Schedul
     r.customer_name ? `👤 ${r.customer_name}${r.customer_phone ? ` ${r.customer_phone}` : ""}` : "",
     r.driver_cost ? `💰 ${r.driver_cost} ₪` : "",
     r.collect_amount ? `💵 לגבות מהלקוח: ${r.collect_amount} ₪` : "",
-    r.notes ? `📝 ${r.notes}` : "",
+    r.notes ? `📝 הערות: ${r.notes}` : "",
     r.response_url ? `👉 אישור: ${r.response_url}` : "",
   ].filter(Boolean).join("\n"));
   return [
@@ -139,7 +139,7 @@ export function customerDriverMessage(p: {
   car_model: string | null | undefined;
   car_plate: string | null | undefined;
 }): string {
-  const car = [p.car_model, p.car_plate ? `מס׳ ${ltr(p.car_plate)}` : ""].filter(Boolean).join(" · ");
+  const car = p.car_plate ? `רכב מס׳ ${ltr(p.car_plate)}` : ""; // no car model, by request
   return [
     `שלום${p.customer_name ? ` ${p.customer_name}` : ""},`,
     `פרטי הנסיעה שלך מ${p.org_name}:`,
@@ -170,7 +170,8 @@ export type ReminderRide = {
 /** Reminder to a customer about their rides on one day (usually tomorrow) */
 export function customerReminderMessage(customerName: string, orgName: string, date: string, rides: ReminderRide[]): string {
   const blocks = rides.map((r) => {
-    const car = [r.car_model, r.car_plate ? `מס׳ ${ltr(r.car_plate)}` : ""].filter(Boolean).join(" · ");
+    // Driver's first name only, and the plate (no car model)
+    const car = r.car_plate ? `רכב מס׳ ${ltr(r.car_plate)}` : "";
     return [
       `🕐 ${r.ride_time ? shortTime(r.ride_time) : "שעה תתואם"}`,
       r.pickup ? `📍 איסוף: ${r.pickup}` : "",
@@ -196,8 +197,26 @@ function ltr(t: string): string {
   return `\u2066${t}\u2069`;
 }
 
+/**
+ * WhatsApp links on some phones turn emoji into "?" marks. Before a text goes into a link:
+ * the first line becomes bold, and emoji are dropped (the labels after them say the same).
+ */
+export function waSafe(text: string): string {
+  return text
+    .split("\n")
+    .map((line, i) => {
+      const clean = line
+        .replace(/\p{Extended_Pictographic}/gu, "")
+        .replace(/[\u{1F1E6}-\u{1F1FF}\u{1F3FB}-\u{1F3FF}\uFE0F\u200D\u20E3]/gu, "")
+        .replace(/ {2,}/g, " ")
+        .trim();
+      return i === 0 && clean && !clean.includes("*") ? `*${clean}*` : clean;
+    })
+    .join("\n");
+}
+
 export function waLink(phone: string | null, text: string): string {
   const p = toWaPhone(phone);
-  const q = encodeURIComponent(text);
+  const q = encodeURIComponent(waSafe(text));
   return p ? `https://wa.me/${p}?text=${q}` : `https://wa.me/?text=${q}`;
 }

@@ -42,3 +42,9 @@ export function monthRange(month: string): { from: string; to: string } {
   const to = toISODate(new Date(y, m, 0));
   return { from, to };
 }
+
+/** Ben Gurion airport, as people write it: נתב"ג / נתבג / נמל התעופה / בן גוריון / TLV / airport */
+export function isAirport(place: string | null | undefined): boolean {
+  const s = (place ?? "").toLowerCase().replace(/["'״׳`\s.-]/g, "");
+  return /נתבג|נמלהתעופה|נמלתעופה|שדההתעופה|בןגוריון|נתבג|tlv|bengurion|airport/.test(s);
+}

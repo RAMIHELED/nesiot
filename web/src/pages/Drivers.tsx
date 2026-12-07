@@ -1,5 +1,7 @@
+import { archiveWithConfirm, restoreFromArchive } from "../lib/archive";
+import { joinName, splitName } from "../lib/names";
 import { ReportVia } from "./Customers";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import VoiceButton from "../components/VoiceButton";
 import { loadAbsences, rangeLabel, type Absence } from "../lib/absences";
@@ -10,7 +12,7 @@ import { normalizeIlMobile } from "../lib/phone";
 import type { Driver } from "../types";
 
 type Draft = {
-  name: string; phone: string; is_self: boolean; notes: string; seats: number; car_model: string; car_plate: string;
+  first_name: string; last_name: string; phone: string; phone2: string; is_self: boolean; notes: string; seats: number; car_model: string; car_plate: string;
   email: string; report_via: "whatsapp" | "email";
   cost_type: "fixed" | "percent"; cost_value: string;
 };
@@ -18,8 +20,10 @@ type Draft = {
 const SEAT_OPTIONS = [2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 14, 16, 20];
 
 const toDraft = (d?: Driver): Draft => ({
-  name: d?.name ?? "",
+  first_name: d?.first_name ?? splitName(d?.name).first,
+  last_name: d?.last_name ?? splitName(d?.name).last,
   phone: d?.phone ?? "",
+  phone2: d?.phone2 ?? "",
   is_self: d?.is_self ?? false,
   notes: d?.notes ?? "",
   seats: d?.seats ?? 5,
@@ -41,8 +45,11 @@ const toRow = (d: Draft) => {
   return {
     error: null,
     row: {
-      name: d.name.trim(),
+      name: joinName(d.first_name, d.last_name),
+      first_name: d.first_name.trim(),
+      last_name: d.last_name.trim() || null,
       phone,
+      phone2: d.phone2.trim() || null,
       is_self: d.is_self,
       notes: d.notes.trim() || null,
       seats: d.seats,
@@ -59,7 +66,7 @@ const toRow = (d: Draft) => {
 export default function Drivers() {
   const orgId = useOrgId();
   const canEdit = useCanEdit();
-  const { org } = useSession();
+  const { org, isAdmin } = useSession();
   const isOwner = org?.role === "owner";
   // Drivers who can log in to the app (owner only)
   const [appUsers, setAppUsers] = useState<Map<string, { user_id: string; email: string | null }>>(new Map());
@@ -91,7 +98,10 @@ export default function Drivers() {
     await supabase.from("memberships").delete().eq("org_id", orgId).eq("user_id", u.user_id);
     loadAppUsers();
   };
-  const [list, setList] = useState<Driver[]>([]);
+  const [allList, setList] = useState<Driver[]>([]);
+  const list = useMemo(() => allList.filter((d) => !d.archived_at), [allList]);
+  const archived = useMemo(() => allList.filter((d) => d.archived_at), [allList]);
+  const [showArchived, setShowArchived] = useState(false);
   const [newDraft, setNewDraft] = useState<Draft>(toDraft());
   const [editId, setEditId] = useState<string | null>(null);
   const [edit, setEdit] = useState<Draft>(toDraft());
@@ -116,7 +126,7 @@ export default function Drivers() {
   const allDrivers = absences.filter((a) => a.driver_id === null);
   const isNow = (a: Absence) => a.start_date <= today() && today() <= a.end_date;
 
-  const selfTaken = (exceptId?: string) => list.some((d) => d.is_self && d.id !== exceptId);
+  const selfTaken = (exceptId?: string) => allList.some((d) => d.is_self && d.id !== exceptId);
 
   // Voice / pasted text → fields of the new driver
   const [voiceText, setVoiceText] = useState("");
@@ -136,11 +146,12 @@ export default function Drivers() {
       setError("הפענוח נכשל. אפשר למלא ידנית.");
       return;
     }
-    const p = data.driver as { name: string | null; phone: string | null; seats: number | null; car_model: string | null; notes: string | null; missing?: string[] };
+    const p = data.driver as { name: string | null; phone: string | null; phone2?: string | null; seats: number | null; car_model: string | null; notes: string | null; missing?: string[] };
     setNewDraft((d) => ({
       ...d,
-      name: p.name ?? d.name,
+      ...(p.name?.trim() ? { first_name: splitName(p.name).first, last_name: splitName(p.name).last } : {}),
       phone: p.phone ? normalizeIlMobile(p.phone) ?? p.phone : d.phone,
+      phone2: p.phone2?.trim() || d.phone2,
       seats: p.seats && p.seats > 0 && p.seats <= 60 ? p.seats : d.seats,
       car_model: p.car_model ?? d.car_model,
       notes: p.notes ?? d.notes,
@@ -183,16 +194,10 @@ export default function Drivers() {
   };
 
   const remove = async (d: Driver) => {
-    const { count } = await supabase.from("rides").select("id", { count: "exact", head: true }).eq("driver_id", d.id);
-    if (count && count > 0) {
-      setError(`ל${d.name} יש ${count} נסיעות במערכת, ולכן אי אפשר למחוק אותו. אפשר להשבית אותו במקום.`);
-      return;
-    }
-    if (!window.confirm(`למחוק את ${d.name}?`)) return;
-    const { error } = await supabase.from("drivers").delete().eq("id", d.id);
-    if (error) return setError(error.message);
-    setEditId(null);
-    load();
+    // Always the hidden archive: history, payments and reports stay correct
+    const r = await archiveWithConfirm("driver", d.id, d.name);
+    if (r.error) return setError(r.error);
+    if (r.ok) { setEditId(null); load(); }
   };
 
   return (
@@ -234,7 +239,7 @@ export default function Drivers() {
                 </button>}
               </div>
               <span className="small muted">
-                {d.phone && <span dir="ltr">{d.phone}</span>}
+                {d.phone && <span dir="ltr">{d.phone}</span>}{d.phone2 && <>, <span dir="ltr">{d.phone2}</span></>}
                 {` · ${d.seats} מקומות`}
                 {d.car_model ? ` · ${d.car_model}` : ""}
                 {d.car_plate ? <> · <bdi dir="ltr">{d.car_plate}</bdi></> : ""}
@@ -272,6 +277,27 @@ export default function Drivers() {
         )}
       </ul>
       <p className="small muted">לחיצה על נהג פותחת עריכה. נהג מושבת לא מופיע בבחירת נהג לנסיעה.</p>
+      {isAdmin && archived.length > 0 && ( /* deleted drivers: platform admin only */
+        <div className="stack">
+          <button type="button" className="btn link small" onClick={() => setShowArchived(!showArchived)}>
+            🗄 נמחקו ({archived.length}) · רק לאדמין {showArchived ? "▲" : "▼"}
+          </button>
+          {showArchived && (
+            <ul className="cards">
+              {archived.map((d) => (
+                <li key={d.id} className="card dim row between">
+                  <span>{d.name} <bdi dir="ltr" className="small muted">{d.phone}</bdi></span>
+                  {canEdit && <button className="btn small" onClick={async () => {
+                    const e = await restoreFromArchive("driver", d.id);
+                    if (e) setError(e); else load();
+                  }}>↩ שחזור</button>}
+                </li>
+              ))}
+            </ul>
+          )}
+          {showArchived && <span className="small muted">נהג משוחזר חוזר כפעיל. גישה לאפליקציה צריך לשלוח לו מחדש.</span>}
+        </div>
+      )}
 
       {canEdit && <form onSubmit={add} className="panel stack">
         <strong>נהג חדש</strong>
@@ -309,9 +335,16 @@ export default function Drivers() {
 function DriverFields({ d, set, canBeSelf }: { d: Draft; set: (d: Draft) => void; canBeSelf: boolean }) {
   return (
     <>
-      <input required placeholder="שם" value={d.name} onChange={(e) => set({ ...d, name: e.target.value })} />
-      <input required placeholder="טלפון נייד (חובה, לשליחה בוואטסאפ)" dir="ltr" inputMode="tel" type="tel"
-        value={d.phone} onChange={(e) => set({ ...d, phone: e.target.value })} />
+      <div className="row">
+        <input required placeholder="שם פרטי" value={d.first_name} onChange={(e) => set({ ...d, first_name: e.target.value })} />
+        <input placeholder="שם משפחה" value={d.last_name} onChange={(e) => set({ ...d, last_name: e.target.value })} />
+      </div>
+      <div className="row">
+        <input required placeholder="טלפון" title="נייד, חובה (לשליחה בוואטסאפ)" dir="ltr" inputMode="tel" type="tel"
+          value={d.phone} onChange={(e) => set({ ...d, phone: e.target.value })} />
+        <input placeholder="טלפון נוסף" dir="ltr" inputMode="tel" type="tel"
+          value={d.phone2} onChange={(e) => set({ ...d, phone2: e.target.value })} />
+      </div>
       {d.phone.trim() !== "" && !normalizeIlMobile(d.phone) && (
         <span className="small error">מספר נייד לא תקין (לדוגמה 050-1234567)</span>
       )}
@@ -336,9 +369,9 @@ function DriverFields({ d, set, canBeSelf }: { d: Draft; set: (d: Draft) => void
         <>
           <div className="row">
             <label>
-              מחיר לנהג (לא חובה)
+              תעריף בסיסי לנהג (לא חובה)
               <select value={d.cost_type} onChange={(e) => set({ ...d, cost_type: e.target.value as Draft["cost_type"] })}>
-                <option value="fixed">סכום קבוע לנסיעה ₪</option>
+                <option value="fixed">סכום קבוע לכל נסיעה ₪</option>
                 <option value="percent">אחוז ממחיר הנסיעה %</option>
               </select>
             </label>

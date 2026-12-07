@@ -1,5 +1,6 @@
 // In the ride screen, when no driver is assigned: offer the ride to all the drivers.
 // While the offer is open the screen checks every 15 seconds and shows who took it.
+import { waSafe } from "../lib/whatsapp";
 import { useEffect, useState } from "react";
 import { supabase } from "../supabase";
 import { broadcastRide, cancelBroadcast, offerMessage } from "../lib/broadcast";
@@ -64,7 +65,7 @@ export default function BroadcastPanel({ rideId, ride, onTaken }: {
       <strong>📣 נשלח לכל הנהגים{sentAt ? ` ב-${new Date(sentAt).toLocaleTimeString("he-IL", { hour: "2-digit", minute: "2-digit" })}` : ""} · מחכה שמישהו ייקח</strong>
       <span className="muted">נהגים עם האפליקציה קיבלו התראה. לנהגים בלי האפליקציה: שלחו את ההודעה לקבוצת הנהגים בוואטסאפ.</span>
       <div className="row">
-        <a className="btn whatsapp" href={`https://wa.me/?text=${encodeURIComponent(offerMessage(ride, token))}`} target="_blank" rel="noreferrer">
+        <a className="btn whatsapp" href={`https://wa.me/?text=${encodeURIComponent(waSafe(offerMessage(ride, token)))}`} target="_blank" rel="noreferrer">
           <Icon name="message" size={18} />וואטסאפ לקבוצת הנהגים
         </a>
         <button type="button" className="btn link small" disabled={busy} onClick={cancel}>ביטול השליחה</button>

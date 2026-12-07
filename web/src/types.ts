@@ -13,6 +13,10 @@ export type Customer = {
   report_via?: "whatsapp" | "email";
   default_price?: number | null;
   default_driver_cost?: number | null;
+  archived_at?: string | null;
+  phone2?: string | null;
+  first_name?: string | null;
+  last_name?: string | null;
 };
 
 export type Driver = {
@@ -31,6 +35,10 @@ export type Driver = {
   /** usual pay per ride (₪), or a percentage of the ride price */
   default_cost?: number | null;
   cost_percent?: number | null;
+  archived_at?: string | null;
+  phone2?: string | null;
+  first_name?: string | null;
+  last_name?: string | null;
 };
 
 export type Ride = {
@@ -46,7 +54,7 @@ export type Ride = {
   passengers: number | null;
   price: number | null;
   driver_cost: number | null;
-  status: "active" | "cancelled";
+  status: "active" | "cancelled" | "moved" | "deleted";
   billed_at: string | null;
   driver_paid_at: string | null;
   notes: string | null;
